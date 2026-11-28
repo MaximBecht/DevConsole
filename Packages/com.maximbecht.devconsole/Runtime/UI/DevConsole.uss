@@ -30,7 +30,7 @@
     background-color: black;
     color: white;
     --unity-cursor-color: rgb(255, 255, 255);
-    -unity-font-definition: url("../Fonts/Consolas-Regular.ttf");
+    -unity-font-definition: url("../Fonts/CourierPrime/CourierPrime-Regular.ttf");
 }
 
 .textField > .unity-base-text-field__label {
@@ -53,7 +53,7 @@
     color: white;
     margin: 0px 12px;
     -unity-font-style: normal;
-    -unity-font-definition: url("../Fonts/Consolas-Regular.ttf");
+    -unity-font-definition: url("../Fonts/CourierPrime/CourierPrime-Regular.ttf");
 }
 
 .console-info {
@@ -83,7 +83,10 @@
 .suggestion {
     background-color: #222;
     color: white;
-    padding: 4px 8px;
+    padding: 2px 8px;
+    font-size: 14px;
+    -unity-text-align: middle-left;
+    -unity-font-definition: url("../Fonts/CourierPrime/CourierPrime-Regular.ttf");
 }
 
 .suggestion:hover {
@@ -101,5 +104,5 @@
 
 .console-input {
     color: #ffffff;
-    -unity-font-style: bold;
+    -unity-font-definition: url("../Fonts/CourierPrime/CourierPrime-Bold.ttf");
 }

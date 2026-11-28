@@ -7,18 +7,25 @@ using UnityEngine.UIElements;
 using UnityEngine.InputSystem;
 #endif
 
-namespace DevConsole
+namespace MaximBecht.DevConsole
 {
+    /// <summary>
+    /// The in-game console window (UI Toolkit). Put the DevConsole prefab into your first scene; it
+    /// survives scene loads and removes itself in builds where <see cref="DevConsole.IsAvailable"/> is false.
+    /// </summary>
     [RequireComponent(typeof(UIDocument))]
-    public class DevConsole : MonoBehaviour
+    public class DevConsoleView : MonoBehaviour
     {
         [SerializeField] private UIDocument uiDoc;
 
-        [Tooltip("Key that opens and closes the console.")]
-        [SerializeField] private KeyCode toggleKey = KeyCode.Slash;
+        [Tooltip("Key that opens and closes the console. Backquote is the key below Esc (^ on German layouts).")]
+        [SerializeField] private KeyCode toggleKey = KeyCode.BackQuote;
 
         [Tooltip("Show the console as soon as the scene starts.")]
         [SerializeField] private bool startOpen = false;
+
+        [Tooltip("Keep the console alive across scene loads (a second instance destroys itself).")]
+        [SerializeField] private bool persistAcrossScenes = true;
 
         [Tooltip("Mirror Debug.Log / warnings / errors into the console.")]
         [SerializeField] private bool captureUnityLogs = true;
@@ -26,6 +33,8 @@ namespace DevConsole
         [Tooltip("Oldest lines are removed beyond this count. Keeps UI Toolkit fast in long sessions.")]
         [Min(10)]
         [SerializeField] private int maxLines = 1000;
+
+        private static DevConsoleView instance;
 
         private VisualElement rootVisualElement;
         private TextField inputField;
@@ -42,6 +51,12 @@ namespace DevConsole
 
         private StyleEnum<DisplayStyle> rootDisplayStyle;
         private bool isOpen = true;
+        private int lastToggleFrame = -10;
+        private int historyIndex = -1;
+        private string historyDraft = string.Empty;
+
+        /// <summary>The active console, if any.</summary>
+        public static DevConsoleView Instance => instance;
 
         public bool IsOpen => isOpen;
         public int LineCount => outputContent?.childCount ?? 0;
@@ -51,8 +66,26 @@ namespace DevConsole
         /// <summary>Raised when the console opens (true) or closes (false). Use it to pause game input.</summary>
         public event Action<bool> OpenStateChanged;
 
+        internal TextField InputField => inputField;
+
         private void Awake()
         {
+            if (!DevConsole.IsAvailable)
+            {
+                Destroy(gameObject);
+                return;
+            }
+            if (persistAcrossScenes)
+            {
+                if (instance != null && instance != this)
+                {
+                    Destroy(gameObject);
+                    return;
+                }
+                if (transform.parent == null) DontDestroyOnLoad(gameObject);
+            }
+            instance = this;
+
             if (uiDoc == null) uiDoc = GetComponent<UIDocument>();
             tooltipController = GetComponent<TooltipController>();
 
@@ -65,29 +98,44 @@ namespace DevConsole
             suggestionListView = rootVisualElement.Q<ListView>(className: "suggestionListView");
             InitSuggestionListView();
 
-            if (!startOpen) CloseConsole();
+            if (!startOpen || !DevConsole.Enabled) CloseConsole();
+        }
+
+        private void OnDestroy()
+        {
+            if (instance == this) instance = null;
         }
 
         private void OnEnable()
         {
+            if (inputField == null) return; // destroyed in Awake
+
             if (captureUnityLogs) Application.logMessageReceivedThreaded += HandleLog;
-            inputField?.RegisterCallback<KeyDownEvent>(OnKeyDown_InputField, TrickleDown.TrickleDown);
-            inputField?.RegisterValueChangedCallback(OnInputChanged);
+            inputField.RegisterCallback<KeyDownEvent>(OnKeyDown_InputField, TrickleDown.TrickleDown);
+            inputField.RegisterCallback<NavigationMoveEvent>(OnNavigationMove, TrickleDown.TrickleDown);
+            inputField.RegisterValueChangedCallback(OnInputChanged);
+            DevConsole.ClearRequested += Clear;
+            DevConsole.EnabledChanged += OnEnabledChanged;
         }
 
         private void OnDisable()
         {
             Application.logMessageReceivedThreaded -= HandleLog;
-            inputField?.UnregisterCallback<KeyDownEvent>(OnKeyDown_InputField, TrickleDown.TrickleDown);
-            inputField?.UnregisterValueChangedCallback(OnInputChanged);
+            DevConsole.ClearRequested -= Clear;
+            DevConsole.EnabledChanged -= OnEnabledChanged;
+            if (inputField == null) return;
+            inputField.UnregisterCallback<KeyDownEvent>(OnKeyDown_InputField, TrickleDown.TrickleDown);
+            inputField.UnregisterCallback<NavigationMoveEvent>(OnNavigationMove, TrickleDown.TrickleDown);
+            inputField.UnregisterValueChangedCallback(OnInputChanged);
         }
 
         private void Update()
         {
             DrainPendingLogs();
 
-            if (WasTogglePressedThisFrame())
+            if (DevConsole.Enabled && WasTogglePressedThisFrame())
             {
+                lastToggleFrame = Time.frameCount;
                 Toggle();
             }
         }
@@ -102,7 +150,7 @@ namespace DevConsole
 
         public void OpenConsole()
         {
-            if (isOpen) return;
+            if (isOpen || !DevConsole.Enabled) return;
             rootVisualElement.style.display = rootDisplayStyle;
             isOpen = true;
             inputField?.schedule.Execute(() => inputField.Focus());
@@ -114,23 +162,27 @@ namespace DevConsole
             if (!isOpen) return;
             rootVisualElement.style.display = DisplayStyle.None;
             isOpen = false;
+            inputField?.Blur();
             OpenStateChanged?.Invoke(false);
         }
 
-        /// <summary>Executes a command as if it was typed and echoes the result.</summary>
-        public string Submit(string command)
+        /// <summary>Executes a line as if it was typed: echoes it, records history and prints the result.</summary>
+        public CommandResult Submit(string command)
         {
-            if (string.IsNullOrWhiteSpace(command)) return null;
+            if (string.IsNullOrWhiteSpace(command)) return CommandResult.Ok(string.Empty);
 
+            historyIndex = -1;
+            DevConsole.AddToHistory(command);
             AddConsoleLine("> " + command, type: LogType.Log, extraClass: "console-input");
-            string returnMsg = ConsoleParameterManager.HandleCommand(command);
+
+            var result = DevConsole.Execute(command);
             // Show logs the command itself produced before its result line.
             DrainPendingLogs();
-            if (!string.IsNullOrEmpty(returnMsg))
+            if (!string.IsNullOrEmpty(result.Message))
             {
-                AddConsoleLine(returnMsg, type: LogType.Log);
+                AddConsoleLine(result.Message, type: result.Success ? LogType.Log : LogType.Error);
             }
-            return returnMsg;
+            return result;
         }
 
         public void Clear()
@@ -139,6 +191,8 @@ namespace DevConsole
         }
 
         #endregion
+
+        #region Input
 
         private bool WasTogglePressedThisFrame()
         {
@@ -165,8 +219,6 @@ namespace DevConsole
                 case KeyCode.KeypadEnter: return Key.NumpadEnter;
                 case KeyCode.LeftControl: return Key.LeftCtrl;
                 case KeyCode.RightControl: return Key.RightCtrl;
-                case KeyCode.LeftAlt: return Key.LeftAlt;
-                case KeyCode.RightAlt: return Key.RightAlt;
             }
 
             string name = keyCode.ToString();
@@ -177,26 +229,113 @@ namespace DevConsole
         }
 #endif
 
+        private void OnKeyDown_InputField(KeyDownEvent ev)
+        {
+            // The toggle key would otherwise type its character ('`', '^', ...) into the field. The text
+            // event may arrive a frame after Update() saw the key, hence the one-frame window.
+            if (ev.keyCode == toggleKey || (ev.character != '\0' && Time.frameCount - lastToggleFrame <= 1))
+            {
+                Swallow(ev);
+                return;
+            }
+
+            switch (ev.keyCode)
+            {
+                case KeyCode.Return:
+                case KeyCode.KeypadEnter:
+                    string inputString = inputField.value;
+                    SetInput(string.Empty);
+                    Submit(inputString);
+                    inputField.schedule.Execute(() => inputField.Focus());
+                    Swallow(ev);
+                    return;
+                case KeyCode.UpArrow:
+                    HistoryPrevious();
+                    Swallow(ev);
+                    return;
+                case KeyCode.DownArrow:
+                    HistoryNext();
+                    Swallow(ev);
+                    return;
+                case KeyCode.Tab:
+                    CompleteInput();
+                    Swallow(ev);
+                    return;
+            }
+
+            // Text events for Tab/Enter come separately with keyCode None.
+            if (ev.character == '\t' || ev.character == '\n' || ev.character == '\r') Swallow(ev);
+        }
+
+        // Tab / arrows also produce navigation events that would move focus out of the field.
+        private void OnNavigationMove(NavigationMoveEvent ev) => Swallow(ev);
+
+        private void Swallow(EventBase ev)
+        {
+            ev.StopImmediatePropagation();
+            inputField.focusController?.IgnoreEvent(ev);
+        }
+
+        internal void HistoryPrevious()
+        {
+            var history = DevConsole.History;
+            if (history.Count == 0) return;
+
+            if (historyIndex < 0)
+            {
+                historyDraft = inputField.value;
+                historyIndex = history.Count;
+            }
+            historyIndex = Mathf.Max(0, historyIndex - 1);
+            SetInput(history[historyIndex]);
+        }
+
+        internal void HistoryNext()
+        {
+            if (historyIndex < 0) return;
+
+            var history = DevConsole.History;
+            historyIndex++;
+            if (historyIndex >= history.Count)
+            {
+                historyIndex = -1;
+                SetInput(historyDraft);
+            }
+            else
+            {
+                SetInput(history[historyIndex]);
+            }
+        }
+
+        internal void CompleteInput()
+        {
+            string completed = DevConsole.Registry.Complete(inputField.value);
+            if (completed != null) SetInput(completed);
+        }
+
+        private void SetInput(string text)
+        {
+            inputField.value = text;
+            int end = text.Length;
+            inputField.SelectRange(end, end);
+            inputField.schedule.Execute(() => inputField.SelectRange(end, end));
+        }
+
         private void OnInputChanged(ChangeEvent<string> evt)
         {
-            RemoveAllSuggestions();
-            foreach (var result in ConsoleParameterManager.SearchParameters(evt.newValue))
-            {
-                suggestionList.Add(result);
-            }
+            suggestionList.Clear();
+            suggestionList.AddRange(DevConsole.Registry.Search(evt.newValue));
             suggestionListView?.RefreshItems();
         }
 
-        private void OnKeyDown_InputField(KeyDownEvent ev)
+        private void OnEnabledChanged(bool enabled)
         {
-            if (ev.keyCode == KeyCode.Return || ev.keyCode == KeyCode.KeypadEnter)
-            {
-                string inputString = inputField.value;
-                inputField.value = string.Empty;
-                Submit(inputString);
-                inputField.schedule.Execute(() => inputField.Focus());
-            }
+            if (!enabled) CloseConsole();
         }
+
+        #endregion
+
+        #region Output
 
         private void AddConsoleLine(string message, string metadata = "", LogType type = LogType.Log, string extraClass = null)
         {
@@ -254,7 +393,7 @@ namespace DevConsole
             if (suggestionListView == null) return;
 
             suggestionListView.itemsSource = suggestionList;
-            suggestionListView.fixedItemHeight = 16;
+            suggestionListView.fixedItemHeight = 22;
             suggestionListView.makeItem = () =>
             {
                 var suggestionLabel = new Label();
@@ -262,16 +401,13 @@ namespace DevConsole
                 return suggestionLabel;
             };
             suggestionListView.bindItem = (e, i) => ((Label)e).text = suggestionList[i];
-            suggestionListView.selectionType = SelectionType.Single;
+            suggestionListView.selectionType = SelectionType.None;
+            suggestionListView.focusable = false;
             // Suppress the default "List is empty" label.
             suggestionListView.makeNoneElement = () => null;
             suggestionListView.Rebuild();
         }
 
-        private void RemoveAllSuggestions()
-        {
-            suggestionList.Clear();
-            suggestionListView?.RefreshItems();
-        }
+        #endregion
     }
 }

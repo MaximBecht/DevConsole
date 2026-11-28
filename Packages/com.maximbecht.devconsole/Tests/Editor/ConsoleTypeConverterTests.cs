@@ -4,7 +4,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace DevConsole.Tests
+namespace MaximBecht.DevConsole.Tests
 {
     public class ConsoleTypeConverterTests
     {
@@ -49,6 +49,14 @@ namespace DevConsole.Tests
         public void InvalidInput_Fails(string raw, Type type)
         {
             Assert.IsFalse(ConsoleTypeConverter.TryConvert(raw, type, out _));
+        }
+
+        [TestCase("John", "John")]
+        [TestCase("John Doe", "\"John Doe\"")]
+        [TestCase("", "\"\"")]
+        public void FormatForScript_QuotesStringsWhenNeeded(string value, string expected)
+        {
+            Assert.AreEqual(expected, ConsoleTypeConverter.FormatForScript(value));
         }
 
         [Test]

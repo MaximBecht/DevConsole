@@ -1,4 +1,4 @@
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("DevConsole.Tests.Editor")]
-[assembly: InternalsVisibleTo("DevConsole.Tests.Runtime")]
+[assembly: InternalsVisibleTo("MaximBecht.DevConsole.Tests.Editor")]
+[assembly: InternalsVisibleTo("MaximBecht.DevConsole.Tests.Runtime")]

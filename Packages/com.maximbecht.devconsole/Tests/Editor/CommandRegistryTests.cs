@@ -4,7 +4,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace DevConsole.Tests
+namespace MaximBecht.DevConsole.Tests
 {
 #pragma warning disable 0414, 0649, IDE0051 // members are only reached through reflection
     public enum Difficulty { Easy, Normal, Hard }
@@ -18,7 +18,7 @@ namespace DevConsole.Tests
         [ConsoleParameter] public Difficulty difficulty = Difficulty.Normal;
         [ConsoleParameter] public bool god;
         [ConsoleParameter] public int ReadOnlyValue => 7;
-        [ConsoleParameter("legacy", 12)] public float legacyDefault = 1f; // attribute default is an int, field is a float
+        [ConsoleParameter] public readonly int readonlyField = 3;
 
         public int pings;
         public string lastSaid;
@@ -32,45 +32,50 @@ namespace DevConsole.Tests
         [ConsoleMethod] private void say(string text) => lastSaid = text;
         [ConsoleMethod] private void opt(string text = null) => lastSaid = text;
         [ConsoleMethod] private void boom() => throw new InvalidOperationException("kaboom");
+        [ConsoleMethod] private string greet(string who) => "hi " + who;
+        [ConsoleMethod] private CommandResult fail() => CommandResult.Error("nope");
     }
 
     public class DerivedTarget : CommandTarget { }
 #pragma warning restore 0414, 0649, IDE0051
 
-    public class ConsoleParameterManagerTests
+    /// <summary>Instance members registered from an object.</summary>
+    public class CommandRegistryTests
     {
+        private CommandRegistry registry;
         private CommandTarget target;
 
         [SetUp]
         public void SetUp()
         {
-            ConsoleParameterManager.ClearAll();
+            registry = new CommandRegistry();
             target = new CommandTarget();
-            ConsoleParameterManager.Register(target);
+            registry.Register(target);
         }
 
-        [TearDown]
-        public void TearDown() => ConsoleParameterManager.ClearAll();
+        private string Run(string input) => registry.Execute(input).Message;
 
         // --- parameters -------------------------------------------------------------------
 
         [Test]
         public void Getter_WithoutArguments_ReturnsValueAndDoesNotModify()
         {
-            Assert.AreEqual("health = 100", ConsoleParameterManager.HandleCommand("health"));
+            Assert.AreEqual("health = 100", Run("health"));
             Assert.AreEqual(100, target.Health);
         }
 
         [Test]
         public void Getter_IncludesDescription()
         {
-            Assert.AreEqual("speed = 5.5 - Speed in m/s", ConsoleParameterManager.HandleCommand("speed"));
+            Assert.AreEqual("speed = 5.5 - Speed in m/s", Run("speed"));
         }
 
         [Test]
         public void Setter_Int()
         {
-            Assert.AreEqual("health set to 42", ConsoleParameterManager.HandleCommand("health 42"));
+            var result = registry.Execute("health 42");
+            Assert.IsTrue(result.Success);
+            Assert.AreEqual("health set to 42", result.Message);
             Assert.AreEqual(42, target.Health);
         }
 
@@ -80,9 +85,9 @@ namespace DevConsole.Tests
             var previous = Thread.CurrentThread.CurrentCulture;
             try
             {
-                // In de-DE "5.5" would otherwise parse as 55.
+                // In de-DE "2.25" would otherwise parse as 225.
                 Thread.CurrentThread.CurrentCulture = new CultureInfo("de-DE");
-                ConsoleParameterManager.HandleCommand("speed 2.25");
+                Run("speed 2.25");
                 Assert.AreEqual(2.25f, target.Speed);
             }
             finally
@@ -92,23 +97,18 @@ namespace DevConsole.Tests
         }
 
         [Test]
-        public void Setter_UsesFieldType_NotAttributeDefaultType()
-        {
-            Assert.AreEqual("legacy set to 2.5", ConsoleParameterManager.HandleCommand("legacy 2.5"));
-            Assert.AreEqual(2.5f, target.legacyDefault);
-        }
-
-        [Test]
         public void Lookup_IsCaseInsensitive()
         {
-            ConsoleParameterManager.HandleCommand("HEALTH 1");
+            Run("HEALTH 1");
             Assert.AreEqual(1, target.Health);
         }
 
         [Test]
-        public void UnknownKey_ReportsNotFound()
+        public void UnknownCommand_IsAnError()
         {
-            Assert.AreEqual("Key 'nope' not found.", ConsoleParameterManager.HandleCommand("nope"));
+            var result = registry.Execute("nope");
+            Assert.IsFalse(result.Success);
+            StringAssert.StartsWith("Unknown command 'nope'", result.Message);
         }
 
         [TestCase("")]
@@ -116,20 +116,20 @@ namespace DevConsole.Tests
         [TestCase(null)]
         public void EmptyInput_IsInvalid(string input)
         {
-            Assert.AreEqual("Invalid Command", ConsoleParameterManager.HandleCommand(input));
+            Assert.IsFalse(registry.Execute(input).Success);
         }
 
         [Test]
         public void StringSetter_JoinsRemainingWords()
         {
-            ConsoleParameterManager.HandleCommand("playername John Doe");
+            Run("playername John Doe");
             Assert.AreEqual("John Doe", target.playerName);
         }
 
         [Test]
         public void StringSetter_AcceptsQuotes()
         {
-            ConsoleParameterManager.HandleCommand("playername \"Jane  Doe\"");
+            Run("playername \"Jane  Doe\"");
             Assert.AreEqual("Jane  Doe", target.playerName);
         }
 
@@ -137,22 +137,23 @@ namespace DevConsole.Tests
         [TestCase("spawn 1,2,3")]
         public void Vector3Setter(string command)
         {
-            ConsoleParameterManager.HandleCommand(command);
+            Run(command);
             Assert.AreEqual(new Vector3(1, 2, 3), target.spawn);
         }
 
         [Test]
         public void EnumSetter_IgnoresCase()
         {
-            ConsoleParameterManager.HandleCommand("difficulty hard");
+            Run("difficulty hard");
             Assert.AreEqual(Difficulty.Hard, target.difficulty);
         }
 
         [Test]
-        public void InvalidValue_ReportsErrorAndKeepsValue()
+        public void InvalidValue_IsAnErrorAndKeepsValue()
         {
-            string result = ConsoleParameterManager.HandleCommand("health lots");
-            StringAssert.Contains("Cannot convert 'lots' to Int32", result);
+            var result = registry.Execute("health lots");
+            Assert.IsFalse(result.Success);
+            StringAssert.Contains("Cannot convert 'lots' to Int32", result.Message);
             Assert.AreEqual(100, target.Health);
         }
 
@@ -162,15 +163,17 @@ namespace DevConsole.Tests
         public void BoolSetter_AcceptsCommonSpellings(string command, bool expected)
         {
             target.god = !expected;
-            ConsoleParameterManager.HandleCommand(command);
+            Run(command);
             Assert.AreEqual(expected, target.god);
         }
 
-        [Test]
-        public void ReadOnlyProperty_CannotBeSet()
+        [TestCase("readonlyvalue")]
+        [TestCase("readonlyfield")]
+        public void ReadOnlyMembers_CannotBeSet(string name)
         {
-            StringAssert.Contains("read-only", ConsoleParameterManager.HandleCommand("readonlyvalue 3"));
-            Assert.AreEqual("readonlyvalue = 7", ConsoleParameterManager.HandleCommand("readonlyvalue"));
+            var result = registry.Execute(name + " 99");
+            Assert.IsFalse(result.Success);
+            StringAssert.Contains("read-only", result.Message);
         }
 
         // --- methods ----------------------------------------------------------------------
@@ -178,64 +181,78 @@ namespace DevConsole.Tests
         [Test]
         public void Method_WithoutArguments_Executes()
         {
-            Assert.AreEqual("ping executed", ConsoleParameterManager.HandleCommand("ping"));
+            Assert.AreEqual("ping executed", Run("ping"));
             Assert.AreEqual(1, target.pings);
         }
 
         [Test]
         public void Method_ReturnValue_IsReported()
         {
-            Assert.AreEqual("add returned 3", ConsoleParameterManager.HandleCommand("add 1 2"));
+            Assert.AreEqual("add returned 3", Run("add 1 2"));
+        }
+
+        [Test]
+        public void Method_StringReturn_IsPrintedAsIs()
+        {
+            Assert.AreEqual("hi Bob", Run("greet Bob"));
+        }
+
+        [Test]
+        public void Method_CommandResultReturn_IsUsedDirectly()
+        {
+            var result = registry.Execute("fail");
+            Assert.IsFalse(result.Success);
+            Assert.AreEqual("nope", result.Message);
         }
 
         [Test]
         public void Method_FewerArguments_FallsBackToDefault()
         {
-            // Regression: an off-by-one used to throw IndexOutOfRangeException here.
-            Assert.AreEqual("add returned 15", ConsoleParameterManager.HandleCommand("add 5"));
+            Assert.AreEqual("add returned 15", Run("add 5"));
         }
 
         [Test]
         public void Method_MissingRequiredArgument_ReportsUsage()
         {
-            StringAssert.Contains("Missing argument 'b'", ConsoleParameterManager.HandleCommand("two 3"));
+            var result = registry.Execute("two 3");
+            Assert.IsFalse(result.Success);
+            StringAssert.Contains("Missing argument 'b'", result.Message);
+            StringAssert.Contains("Usage: two Int32 a, Int32 b", result.Message);
         }
 
         [Test]
         public void Method_TooManyArguments_ReportsUsage()
         {
-            StringAssert.Contains("takes 2 argument(s), got 3", ConsoleParameterManager.HandleCommand("two 1 2 3"));
+            StringAssert.Contains("takes 2 argument(s), got 3", Run("two 1 2 3"));
         }
 
         [Test]
         public void Method_ExtraWordsFoldIntoTrailingString()
         {
-            ConsoleParameterManager.HandleCommand("say hello there world");
+            Run("say hello there world");
             Assert.AreEqual("hello there world", target.lastSaid);
         }
 
         [Test]
         public void Method_ConvertsArgumentsToParameterTypes()
         {
-            // Used to pass the int 5 to a string parameter and fail with ArgumentException.
-            ConsoleParameterManager.HandleCommand("say 5");
+            Run("say 5");
             Assert.AreEqual("5", target.lastSaid);
         }
 
         [Test]
         public void Method_Exception_IsReportedNotThrown()
         {
-            string result = null;
-            Assert.DoesNotThrow(() => result = ConsoleParameterManager.HandleCommand("boom"));
-            StringAssert.Contains("InvalidOperationException: kaboom", result);
+            CommandResult result = default;
+            Assert.DoesNotThrow(() => result = registry.Execute("boom"));
+            Assert.IsFalse(result.Success);
+            StringAssert.Contains("InvalidOperationException: kaboom", result.Message);
         }
 
         [Test]
-        public void ParameterInfoString_HandlesNullDefault()
+        public void Usage_HandlesNullDefault()
         {
-            // Used to throw NullReferenceException while building suggestions.
-            Assert.DoesNotThrow(() => ConsoleParameterManager.SearchParameters("opt"));
-            StringAssert.Contains("String text = null", ConsoleParameterManager.SearchParameters("opt")[0]);
+            StringAssert.Contains("String text = null", registry.Describe("opt"));
         }
 
         // --- registration -----------------------------------------------------------------
@@ -243,27 +260,33 @@ namespace DevConsole.Tests
         [Test]
         public void Register_SameInstanceTwice_DoesNotDuplicate()
         {
-            Assert.AreEqual(0, ConsoleParameterManager.Register(target));
-            Assert.AreEqual("ping executed", ConsoleParameterManager.HandleCommand("ping"));
+            Assert.AreEqual(0, registry.Register(target));
+            Run("ping");
             Assert.AreEqual(1, target.pings);
+        }
+
+        [Test]
+        public void Register_ObjectWithoutCommands_AddsNothing()
+        {
+            Assert.AreEqual(0, registry.Register(new object()));
         }
 
         [Test]
         public void Unregister_RemovesCommands()
         {
-            ConsoleParameterManager.Unregister(target);
-            Assert.AreEqual(0, ConsoleParameterManager.CommandCount);
-            Assert.AreEqual("Key 'health' not found.", ConsoleParameterManager.HandleCommand("health"));
+            registry.Unregister(target);
+            Assert.AreEqual(0, registry.Count);
+            Assert.IsFalse(registry.Execute("health").Success);
         }
 
         [Test]
         public void Register_FindsPrivateMembersOfBaseClasses()
         {
-            ConsoleParameterManager.ClearAll();
+            var other = new CommandRegistry();
             var derived = new DerivedTarget();
-            ConsoleParameterManager.Register(derived);
+            other.Register(derived);
 
-            ConsoleParameterManager.HandleCommand("health 3");
+            other.Execute("health 3");
             Assert.AreEqual(3, derived.Health);
         }
 
@@ -271,45 +294,62 @@ namespace DevConsole.Tests
         public void MultipleInstances_SetterAppliesToAll()
         {
             var second = new CommandTarget();
-            ConsoleParameterManager.Register(second);
+            registry.Register(second);
 
-            ConsoleParameterManager.HandleCommand("health 9");
+            Run("health 9");
             Assert.AreEqual(9, target.Health);
             Assert.AreEqual(9, second.Health);
         }
 
-        // --- search & parsing -------------------------------------------------------------
+        // --- search, completion, parsing --------------------------------------------------
 
         [Test]
         public void Search_MatchesSubstringOfCommandWordOnly()
         {
-            var results = ConsoleParameterManager.SearchParameters("heal 50");
+            var results = registry.Search("heal 50");
             Assert.AreEqual(1, results.Count);
-            StringAssert.StartsWith("health = 100", results[0]);
+            StringAssert.StartsWith("health [Int32] = 100", results[0]);
         }
 
         [Test]
         public void Search_EmptyInput_ReturnsNothing()
         {
-            CollectionAssert.IsEmpty(ConsoleParameterManager.SearchParameters(""));
+            CollectionAssert.IsEmpty(registry.Search(""));
+        }
+
+        [Test]
+        public void Complete_UniqueMatch_AddsSpace()
+        {
+            Assert.AreEqual("health ", registry.Complete("hea"));
+        }
+
+        [Test]
+        public void Complete_SeveralMatches_CompletesCommonPrefix()
+        {
+            registry.Add(MethodCommand.FromDelegate("spawn_enemy", new Action(() => { })));
+            registry.Add(MethodCommand.FromDelegate("spawn_item", new Action(() => { })));
+            Assert.AreEqual("spawn", registry.Complete("spa"));     // spawn, spawn_enemy, spawn_item
+            Assert.AreEqual("spawn_enemy ", registry.Complete("spawn_e"));
+            Assert.IsNull(registry.Complete("spawn_"));             // nothing longer in common
+            Assert.IsNull(registry.Complete("sp"));                 // speed vs spawn*
+        }
+
+        [Test]
+        public void Complete_NothingToAdd_ReturnsNull()
+        {
+            Assert.IsNull(registry.Complete("xyz"));
+            Assert.IsNull(registry.Complete("health 5"));
+            Assert.IsNull(registry.Complete(""));
         }
 
         [Test]
         public void Parse_ExtractsSelectorAndQuotedTokens()
         {
-            var input = ConsoleParameterManager.ParseConsoleInput("health 5 <Player 1> \"a b\"");
+            var input = CommandRegistry.Parse("health 5 <Player 1> \"a b\"");
             Assert.IsTrue(input.valid);
             Assert.AreEqual("health", input.command);
             Assert.AreEqual("Player 1", input.selector);
-            CollectionAssert.AreEqual(new[] { "5", "a b" }, input.rawArgs);
-        }
-
-        [Test]
-        public void Parse_NoArguments_IsGetter()
-        {
-            var input = ConsoleParameterManager.ParseConsoleInput("health");
-            Assert.IsTrue(input.IsGetter());
-            Assert.IsFalse(input.IsSetter());
+            CollectionAssert.AreEqual(new[] { "5", "a b" }, input.args);
         }
     }
 }

@@ -5,9 +5,8 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
-using ConsoleComponent = global::DevConsole.DevConsole;
 
-namespace DevConsole.Tests
+namespace MaximBecht.DevConsole.Tests
 {
     public class PlayModeHealth : MonoBehaviour
     {
@@ -15,25 +14,33 @@ namespace DevConsole.Tests
         [ConsoleMethod("pm_heal")] public void Heal(int amount = 5) => health += amount;
     }
 
+    public static class PlayModeStatics
+    {
+        public static int pings;
+        [ConsoleMethod("pm_static_ping")] public static void Ping() => pings++;
+    }
+
     /// <summary>End-to-end tests against the prefab that ships in the package.</summary>
     public class DevConsolePlayModeTests
     {
         public const string PrefabPath = "Packages/com.maximbecht.devconsole/Runtime/Prefabs/DevConsole.prefab";
 
+        private GameObject prefab;
         private GameObject consoleObject;
-        private ConsoleComponent console;
+        private DevConsoleView view;
 
-        private VisualElement Output => console.GetComponent<UIDocument>().rootVisualElement.Q(className: "output");
+        private VisualElement Output => view.GetComponent<UIDocument>().rootVisualElement.Q(className: "output");
         private string[] Lines => Output.Children().OfType<Label>().Select(l => l.text).ToArray();
 
         [UnitySetUp]
         public IEnumerator SetUp()
         {
 #if UNITY_EDITOR
-            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath);
+            DevConsole.ResetForTests();
+            prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath);
             Assert.IsNotNull(prefab, $"Prefab missing at {PrefabPath}");
             consoleObject = Object.Instantiate(prefab);
-            console = consoleObject.GetComponent<ConsoleComponent>();
+            view = consoleObject.GetComponent<DevConsoleView>();
             yield return null; // let UIDocument build its tree
 #else
             Assert.Ignore("Prefab-based tests run in the Editor only.");
@@ -44,30 +51,57 @@ namespace DevConsole.Tests
         [UnityTearDown]
         public IEnumerator TearDown()
         {
-            if (consoleObject != null) Object.Destroy(consoleObject);
+            foreach (var v in Object.FindObjectsByType<DevConsoleView>(FindObjectsInactive.Include)) Object.Destroy(v.gameObject);
             foreach (var h in Object.FindObjectsByType<PlayModeHealth>(FindObjectsInactive.Include)) Object.Destroy(h.gameObject);
             yield return null;
+            DevConsole.ResetForTests();
         }
 
         [Test]
-        public void Prefab_StartsClosed()
+        public void Prefab_StartsClosed_WithBackquoteToggle()
         {
-            Assert.IsFalse(console.IsOpen);
+            Assert.IsFalse(view.IsOpen);
+            Assert.AreEqual(KeyCode.BackQuote, view.ToggleKey);
+            Assert.AreSame(view, DevConsoleView.Instance);
         }
 
         [Test]
         public void Toggle_OpensAndClosesAndRaisesEvent()
         {
             bool? last = null;
-            console.OpenStateChanged += open => last = open;
+            view.OpenStateChanged += open => last = open;
 
-            console.Toggle();
-            Assert.IsTrue(console.IsOpen);
+            view.Toggle();
+            Assert.IsTrue(view.IsOpen);
             Assert.AreEqual(true, last);
 
-            console.Toggle();
-            Assert.IsFalse(console.IsOpen);
+            view.Toggle();
+            Assert.IsFalse(view.IsOpen);
             Assert.AreEqual(false, last);
+        }
+
+        [Test]
+        public void Disabled_ConsoleCannotOpen_AndClosesWhenDisabled()
+        {
+            view.OpenConsole();
+            DevConsole.Enabled = false;
+            Assert.IsFalse(view.IsOpen);
+
+            view.OpenConsole();
+            Assert.IsFalse(view.IsOpen);
+
+            DevConsole.Enabled = true;
+            view.OpenConsole();
+            Assert.IsTrue(view.IsOpen);
+        }
+
+        [UnityTest]
+        public IEnumerator SecondInstance_DestroysItself()
+        {
+            var second = Object.Instantiate(prefab);
+            yield return null;
+            Assert.IsTrue(second == null, "duplicate console should be destroyed");
+            Assert.AreSame(view, DevConsoleView.Instance);
         }
 
         [UnityTest]
@@ -81,7 +115,6 @@ namespace DevConsole.Tests
         [UnityTest]
         public IEnumerator LogFromBackgroundThread_IsShownOnMainThread()
         {
-            // Touching UI Toolkit from a worker thread used to be possible through logMessageReceivedThreaded.
             Task.Run(() => Debug.Log("from worker")).Wait();
             yield return null;
             CollectionAssert.Contains(Lines, "from worker");
@@ -91,36 +124,114 @@ namespace DevConsole.Tests
         public IEnumerator Submit_RunsCommandOnSceneObject()
         {
             var go = new GameObject("Hero", typeof(PlayModeHealth));
-            ConsoleParameterManager.Register(go.GetComponent<PlayModeHealth>());
+            DevConsole.Register(go.GetComponent<PlayModeHealth>());
             yield return null;
 
-            Assert.AreEqual("pm_health = 77 - Test health", console.Submit("pm_health"));
-            console.Submit("pm_heal");
+            Assert.AreEqual("pm_health = 77 - Test health", view.Submit("pm_health").Message);
+            view.Submit("pm_heal");
             Assert.AreEqual(82, go.GetComponent<PlayModeHealth>().health);
             CollectionAssert.Contains(Lines, "> pm_heal");
             CollectionAssert.Contains(Lines, "pm_heal executed");
         }
 
-        [UnityTest]
-        public IEnumerator RegisterSceneObjects_PicksUpObjectsSpawnedLater()
+        [Test]
+        public void FailedCommand_IsShownAsError()
         {
+            view.Submit("does_not_exist");
+            var last = Output.Children().OfType<Label>().Last();
+            Assert.IsTrue(last.ClassListContains("console-error"));
+        }
+
+        [UnityTest]
+        public IEnumerator SceneObjects_AreRegisteredWhenTheirSceneLoads()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.CreateScene("DevConsoleTestScene");
             var go = new GameObject("Late", typeof(PlayModeHealth));
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go, scene);
             yield return null;
 
-            ConsoleParameterManager.RegisterSceneObjects();
-            Assert.AreEqual("pm_health set to 1", ConsoleParameterManager.HandleCommand("pm_health 1"));
+            Assert.AreEqual(2, DevConsole.RegisterScene(scene), "pm_health + pm_heal");
+            Assert.AreEqual("pm_health set to 1", DevConsole.Execute("pm_health 1").Message);
             Assert.AreEqual(1, go.GetComponent<PlayModeHealth>().health);
+
+            yield return UnityEngine.SceneManagement.SceneManager.UnloadSceneAsync(scene);
+        }
+
+        [Test]
+        public void StaticCommands_FromGameAssemblies_AreDiscovered()
+        {
+            DevConsole.RegisterStaticCommands();
+            PlayModeStatics.pings = 0;
+            Assert.IsTrue(view.Submit("pm_static_ping").Success);
+            Assert.AreEqual(1, PlayModeStatics.pings);
+        }
+
+        [Test]
+        public void ClearCommand_EmptiesOutput()
+        {
+            view.Submit("echo something");
+            Assert.Greater(view.LineCount, 0);
+            view.Submit("clear");
+            Assert.AreEqual(0, view.LineCount);
+        }
+
+        [Test]
+        public void History_UpAndDownWalkThroughPreviousCommands()
+        {
+            view.Submit("echo one");
+            view.Submit("echo two");
+            view.InputField.value = "draft";
+
+            view.HistoryPrevious();
+            Assert.AreEqual("echo two", view.InputField.value);
+            view.HistoryPrevious();
+            Assert.AreEqual("echo one", view.InputField.value);
+            view.HistoryPrevious();
+            Assert.AreEqual("echo one", view.InputField.value, "stays at the oldest entry");
+
+            view.HistoryNext();
+            Assert.AreEqual("echo two", view.InputField.value);
+            view.HistoryNext();
+            Assert.AreEqual("draft", view.InputField.value, "returns to what was being typed");
+        }
+
+        [UnityTest]
+        public IEnumerator Keys_TabCompletesAndArrowsRecallHistory()
+        {
+            view.OpenConsole();
+            yield return null;
+            view.Submit("echo recalled");
+
+            view.InputField.value = "hist";
+            SendKey(KeyCode.Tab);
+            Assert.AreEqual("history ", view.InputField.value);
+
+            SendKey(KeyCode.UpArrow);
+            Assert.AreEqual("echo recalled", view.InputField.value);
+
+            SendKey(KeyCode.Return);
+            Assert.AreEqual(string.Empty, view.InputField.value);
+            Assert.AreEqual("recalled", Lines.Last());
         }
 
         [UnityTest]
         public IEnumerator Output_IsCappedAtMaxLines()
         {
-            console.MaxLines = 50;
+            view.MaxLines = 50;
             for (int i = 0; i < 200; i++) Debug.Log("spam " + i);
             yield return null;
 
-            Assert.AreEqual(50, console.LineCount);
+            Assert.AreEqual(50, view.LineCount);
             Assert.AreEqual("spam 199", Lines.Last());
+        }
+
+        private void SendKey(KeyCode key)
+        {
+            using (var ev = KeyDownEvent.GetPooled('\0', key, EventModifiers.None))
+            {
+                ev.target = view.InputField;
+                view.InputField.SendEvent(ev);
+            }
         }
     }
 }

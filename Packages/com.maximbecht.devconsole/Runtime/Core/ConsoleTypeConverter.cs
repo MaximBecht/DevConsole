@@ -1,8 +1,9 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using UnityEngine;
 
-namespace DevConsole
+namespace MaximBecht.DevConsole
 {
     /// <summary>
     /// Converts raw console tokens into typed values. Always culture-invariant, so "5.5" means
@@ -82,6 +83,15 @@ namespace DevConsole
                 case IFormattable formattable: return formattable.ToString(null, Invariant);
                 default: return value.ToString();
             }
+        }
+
+        /// <summary>Formats a value so it parses back as a single console argument (strings get quoted when needed).</summary>
+        public static string FormatForScript(object value)
+        {
+            string text = Format(value);
+            if (value is string && (text.Length == 0 || text.Any(char.IsWhiteSpace) || text[0] == '"' || text[0] == '<'))
+                return "\"" + text + "\"";
+            return text;
         }
 
         private static bool Box<T>(bool ok, T value, out object result)

@@ -25,8 +25,8 @@ public static class BuildDevConsolePrefab
         var doc = go.AddComponent<UIDocument>();
         doc.panelSettings = panelSettings;
         doc.visualTreeAsset = uxml;
-        var console = go.AddComponent<DevConsole.DevConsole>();
-        var tooltip = go.AddComponent<DevConsole.TooltipController>();
+        var console = go.AddComponent<MaximBecht.DevConsole.DevConsoleView>();
+        var tooltip = go.AddComponent<MaximBecht.DevConsole.TooltipController>();
         tooltip.uiDocument = doc;
         var so = new SerializedObject(console);
         so.FindProperty("uiDoc").objectReferenceValue = doc;
@@ -41,7 +41,7 @@ public static class BuildDevConsolePrefab
         foreach (var old in scene.GetRootGameObjects().Where(g => g.name == "DevConsole").ToList())
             Object.DestroyImmediate(old);
         var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, scene);
-        var instanceConsole = new SerializedObject(instance.GetComponent<DevConsole.DevConsole>());
+        var instanceConsole = new SerializedObject(instance.GetComponent<MaximBecht.DevConsole.DevConsoleView>());
         instanceConsole.FindProperty("startOpen").boolValue = true; // demo scene shows it immediately
         instanceConsole.ApplyModifiedPropertiesWithoutUndo();
         EditorSceneManager.SaveScene(scene);

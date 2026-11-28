@@ -1,8 +1,8 @@
 {
-    "name": "DevConsole.Tests.Editor",
-    "rootNamespace": "DevConsole.Tests",
+    "name": "MaximBecht.DevConsole.Tests.Editor",
+    "rootNamespace": "MaximBecht.DevConsole.Tests",
     "references": [
-        "DevConsole",
+        "MaximBecht.DevConsole",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

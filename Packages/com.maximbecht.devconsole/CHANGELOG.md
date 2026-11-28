@@ -9,23 +9,35 @@ All notable changes to this package are documented here. The format follows
 First release as a UPM package (Unity 6000.0+, verified on 6000.6.11f1).
 
 ### Added
-- `DevConsole.prefab`, ready to drop into a scene.
-- Input System support (falls back to the legacy Input Manager).
-- `ConsoleParameterManager.Register/Unregister/RegisterSceneObjects` for runtime-spawned objects.
+- `DevConsole.prefab`, ready to drop into a scene; it persists across scene loads.
+- Static `DevConsole` API: `AddCommand`, `AddVariable`, `RemoveCommand`, `Register`/`Unregister`,
+  `Execute`, `ExecuteFile`, `SaveConfig`.
+- Static `[ConsoleParameter]`/`[ConsoleMethod]` members, discovered in all assemblies that reference DevConsole.
+- Automatic registration of objects when their scene loads.
+- Command scripts: `config.cfg` and `autoexec.cfg` run at startup; `exec`, `save`.
+- Built-in commands: `help`, `find`, `clear`, `echo`, `exec`, `save`, `history`.
+- Command history (Up/Down), Tab completion, error lines shown in red.
+- Release builds: the console is excluded unless `DEVCONSOLE_IN_RELEASE` is defined. When opted in it
+  starts locked until the game sets `DevConsole.Enabled = true`.
+- Input System support (with a legacy Input Manager fallback).
 - `ConsoleTypeConverter`: enums, vectors, colors and culture-invariant numbers.
-- Quoted arguments, method return values in the output, usage hints on wrong argument counts.
-- `DevConsole.Submit`, `Toggle`, `OpenStateChanged`, `MaxLines`, `startOpen`, configurable toggle key.
 - EditMode and PlayMode test suites.
+
+### Changed
+- Namespace is now `MaximBecht.DevConsole`; the window component is `DevConsoleView`.
+- Default toggle key is Backquote (below Esc) instead of `/`.
+- Font is Courier Prime (SIL OFL 1.1) instead of Consolas, which cannot be redistributed.
+- Attributes take `(name)` or `(name, description)`; the default-value overloads were removed.
+- YAML config and the bundled YamlDotNet.dll were removed in favour of command scripts.
 
 ### Fixed
 - First launch threw a `NullReferenceException` (no config file yet), so no command was registered.
-- Typing a key without arguments (`health`) ran the setter instead of printing the value.
-- `float` values were parsed with the OS locale (`5.5` became `55` on German systems).
-- Methods called with fewer arguments than parameters threw `IndexOutOfRangeException`.
-- Arguments were not converted to the method's parameter types.
-- Lookups were case-sensitive although keys are stored in lower case.
+- Typing a name without arguments ran the setter instead of printing the value.
+- Numbers were parsed with the OS locale (`5.5` became `55` on German systems).
+- Methods called with fewer arguments than parameters threw `IndexOutOfRangeException`, and
+  arguments were not converted to the parameter types.
+- Lookups were case-sensitive.
 - Logs from worker threads touched UI Toolkit off the main thread.
-- Every log line leaked a mouse-move callback (tooltips slowed down over time).
-- Debug logging inside the parser fed back into the console on every keystroke.
-- Static font asset could not be rendered by Unity 6.6's Advanced Text Generator.
-- Destroyed objects stayed registered; statics leaked between Play sessions without a domain reload.
+- Every log line leaked a mouse-move callback.
+- Static font assets could not be rendered by Unity 6.6's text system.
+- Destroyed objects stayed registered; state leaked between Play sessions without a domain reload.

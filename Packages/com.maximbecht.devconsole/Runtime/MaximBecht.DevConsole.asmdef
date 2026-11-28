@@ -1,6 +1,6 @@
 {
-    "name": "DevConsole",
-    "rootNamespace": "DevConsole",
+    "name": "MaximBecht.DevConsole",
+    "rootNamespace": "MaximBecht.DevConsole",
     "references": [
         "Unity.InputSystem"
     ],
