@@ -1,0 +1,13 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements" editor-extension-mode="False">
+    <Style src="DevConsole.uss" />
+    <ui:VisualElement name="Root" picking-mode="Ignore" class="root">
+        <ui:VisualElement name="Console" class="console">
+            <ui:ScrollView scroll-deceleration-rate="0.135" elasticity="0.1" class="scrollView">
+                <ui:VisualElement name="Output" class="output" />
+            </ui:ScrollView>
+            <ui:TextField name="Input" class="textField" />
+        </ui:VisualElement>
+        <ui:ListView name="SuggestionListView" class="suggestionListView" />
+        <ui:Label name="Tooltip" picking-mode="Ignore" class="tooltip" />
+    </ui:VisualElement>
+</ui:UXML>
