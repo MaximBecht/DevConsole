@@ -13,10 +13,10 @@ namespace MaximBecht.DevConsole
     /// The in-game console window (UI Toolkit). Put the DevConsole prefab into your first scene; it
     /// survives scene loads and removes itself in builds where <see cref="DevConsole.IsAvailable"/> is false.
     /// </summary>
-    [RequireComponent(typeof(UIDocument))]
+    [RequireComponent(typeof(PanelRenderer))]
     public class DevConsoleView : MonoBehaviour
     {
-        [SerializeField] private UIDocument uiDoc;
+        [SerializeField] private PanelRenderer panelRenderer;
 
         [Tooltip("Key that opens and closes the console. Backquote is the key below Esc (^ on German layouts).")]
         [SerializeField] private KeyCode toggleKey = KeyCode.BackQuote;
@@ -50,7 +50,8 @@ namespace MaximBecht.DevConsole
         private readonly ConcurrentQueue<(string message, string stackTrace, LogType type)> pendingLogs = new();
 
         private StyleEnum<DisplayStyle> rootDisplayStyle;
-        private bool isOpen = true;
+        private int uiVersion = -1;
+        private bool isOpen;
         private int lastToggleFrame = -10;
         private int historyIndex = -1;
         private string historyDraft = string.Empty;
@@ -67,6 +68,7 @@ namespace MaximBecht.DevConsole
         public event Action<bool> OpenStateChanged;
 
         internal TextField InputField => inputField;
+        internal VisualElement RootElement => rootVisualElement;
 
         private void Awake()
         {
@@ -86,34 +88,27 @@ namespace MaximBecht.DevConsole
             }
             instance = this;
 
-            if (uiDoc == null) uiDoc = GetComponent<UIDocument>();
+            if (panelRenderer == null) panelRenderer = GetComponent<PanelRenderer>();
             tooltipController = GetComponent<TooltipController>();
 
-            rootVisualElement = uiDoc.rootVisualElement;
-            rootDisplayStyle = rootVisualElement.style.display;
-
-            inputField = rootVisualElement.Q<TextField>(className: "textField");
-            scrollView = rootVisualElement.Q<ScrollView>(className: "scrollView");
-            outputContent = rootVisualElement.Q<VisualElement>(className: "output");
-            suggestionListView = rootVisualElement.Q<ListView>(className: "suggestionListView");
-            InitSuggestionListView();
-
-            if (!startOpen || !DevConsole.Enabled) CloseConsole();
+            isOpen = startOpen && DevConsole.Enabled;
+            // The visual tree is built (and rebuilt when the UXML or PanelSettings change) by the
+            // PanelRenderer, which hands the new root to this callback.
+            panelRenderer.RegisterUIReloadCallback(OnUIReload);
         }
 
         private void OnDestroy()
         {
             if (instance == this) instance = null;
+            if (panelRenderer != null) panelRenderer.UnregisterUIReloadCallback(OnUIReload);
+            UnbindUI();
         }
 
         private void OnEnable()
         {
-            if (inputField == null) return; // destroyed in Awake
+            if (panelRenderer == null) return; // destroyed in Awake
 
             if (captureUnityLogs) Application.logMessageReceivedThreaded += HandleLog;
-            inputField.RegisterCallback<KeyDownEvent>(OnKeyDown_InputField, TrickleDown.TrickleDown);
-            inputField.RegisterCallback<NavigationMoveEvent>(OnNavigationMove, TrickleDown.TrickleDown);
-            inputField.RegisterValueChangedCallback(OnInputChanged);
             DevConsole.ClearRequested += Clear;
             DevConsole.EnabledChanged += OnEnabledChanged;
         }
@@ -123,10 +118,47 @@ namespace MaximBecht.DevConsole
             Application.logMessageReceivedThreaded -= HandleLog;
             DevConsole.ClearRequested -= Clear;
             DevConsole.EnabledChanged -= OnEnabledChanged;
-            if (inputField == null) return;
-            inputField.UnregisterCallback<KeyDownEvent>(OnKeyDown_InputField, TrickleDown.TrickleDown);
-            inputField.UnregisterCallback<NavigationMoveEvent>(OnNavigationMove, TrickleDown.TrickleDown);
-            inputField.UnregisterValueChangedCallback(OnInputChanged);
+        }
+
+        private void OnUIReload(PanelRenderer renderer, VisualElement root, int version)
+        {
+            if (version == uiVersion) return; // same tree, already bound
+            uiVersion = version;
+
+            UnbindUI();
+            rootVisualElement = root;
+            rootDisplayStyle = root.style.display;
+
+            inputField = root.Q<TextField>(className: "textField");
+            scrollView = root.Q<ScrollView>(className: "scrollView");
+            outputContent = root.Q<VisualElement>(className: "output");
+            suggestionListView = root.Q<ListView>(className: "suggestionListView");
+            InitSuggestionListView();
+
+            if (inputField != null)
+            {
+                inputField.RegisterCallback<KeyDownEvent>(OnKeyDown_InputField, TrickleDown.TrickleDown);
+                inputField.RegisterCallback<NavigationMoveEvent>(OnNavigationMove, TrickleDown.TrickleDown);
+                inputField.RegisterValueChangedCallback(OnInputChanged);
+            }
+
+            root.style.display = isOpen ? rootDisplayStyle : DisplayStyle.None;
+            if (isOpen) inputField?.schedule.Execute(() => inputField.Focus());
+        }
+
+        private void UnbindUI()
+        {
+            if (inputField != null)
+            {
+                inputField.UnregisterCallback<KeyDownEvent>(OnKeyDown_InputField, TrickleDown.TrickleDown);
+                inputField.UnregisterCallback<NavigationMoveEvent>(OnNavigationMove, TrickleDown.TrickleDown);
+                inputField.UnregisterValueChangedCallback(OnInputChanged);
+            }
+            rootVisualElement = null;
+            inputField = null;
+            scrollView = null;
+            outputContent = null;
+            suggestionListView = null;
         }
 
         private void Update()
@@ -151,7 +183,7 @@ namespace MaximBecht.DevConsole
         public void OpenConsole()
         {
             if (isOpen || !DevConsole.Enabled) return;
-            rootVisualElement.style.display = rootDisplayStyle;
+            if (rootVisualElement != null) rootVisualElement.style.display = rootDisplayStyle;
             isOpen = true;
             inputField?.schedule.Execute(() => inputField.Focus());
             OpenStateChanged?.Invoke(true);
@@ -160,7 +192,7 @@ namespace MaximBecht.DevConsole
         public void CloseConsole()
         {
             if (!isOpen) return;
-            rootVisualElement.style.display = DisplayStyle.None;
+            if (rootVisualElement != null) rootVisualElement.style.display = DisplayStyle.None;
             isOpen = false;
             inputField?.Blur();
             OpenStateChanged?.Invoke(false);

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "displayName": "DevConsole",
   "description": "In-game developer console for Unity (UI Toolkit). Expose fields, properties and methods as console commands with [ConsoleParameter] and [ConsoleMethod], mirror Debug.Log output in-game and inspect stack traces.",
-  "unity": "6000.0",
+  "unity": "6000.6",
   "documentationUrl": "https://github.com/MaximBecht/DevConsole#readme",
   "changelogUrl": "https://github.com/MaximBecht/DevConsole/blob/main/Packages/com.maximbecht.devconsole/CHANGELOG.md",
   "licensesUrl": "https://github.com/MaximBecht/DevConsole/blob/main/Packages/com.maximbecht.devconsole/LICENSE.md",

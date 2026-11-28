@@ -1,6 +1,6 @@
 # DevConsole
 
-In-game developer console for Unity 6 (UI Toolkit). Expose fields, properties and methods as console
+In-game developer console for Unity 6.6+ (UI Toolkit). Expose fields, properties and methods as console
 commands with attributes or a code API, run command scripts at startup, and see `Debug.Log` output
 (with stack-trace tooltips) in-game. Works with the Input System and the legacy Input Manager.
 

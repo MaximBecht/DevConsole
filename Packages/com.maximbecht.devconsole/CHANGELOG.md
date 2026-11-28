@@ -6,7 +6,7 @@ All notable changes to this package are documented here. The format follows
 
 ## [0.1.0] - 2026-11-28
 
-First release as a UPM package (Unity 6000.0+, verified on 6000.6.11f1).
+First release as a UPM package (Unity 6000.6+, verified on 6000.6.11f1).
 
 ### Added
 - `DevConsole.prefab`, ready to drop into a scene; it persists across scene loads.
@@ -24,6 +24,8 @@ First release as a UPM package (Unity 6000.0+, verified on 6000.6.11f1).
 - EditMode and PlayMode test suites.
 
 ### Changed
+- The prefab renders with a `PanelRenderer` instead of the superseded `UIDocument`, which is why the
+  package now requires Unity 6000.6.
 - Namespace is now `MaximBecht.DevConsole`; the window component is `DevConsoleView`.
 - Default toggle key is Backquote (below Esc) instead of `/`.
 - Font is Courier Prime (SIL OFL 1.1) instead of Consolas, which cannot be redistributed.

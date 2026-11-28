@@ -151,11 +151,7 @@ namespace MaximBecht.DevConsole
             var own = typeof(DevConsole).Assembly;
             string ownName = own.GetName().Name;
             int count = 0;
-#if UNITY_6000_6_OR_NEWER
             var assemblies = UnityEngine.Assemblies.CurrentAssemblies.GetLoadedAssemblies();
-#else
-            var assemblies = AppDomain.CurrentDomain.GetAssemblies();
-#endif
             foreach (var assembly in assemblies)
             {
                 if (assembly.IsDynamic) continue;
@@ -180,11 +176,7 @@ namespace MaximBecht.DevConsole
         public static int RegisterSceneObjects()
         {
             if (!IsAvailable) return 0;
-#if UNITY_6000_6_OR_NEWER
             var behaviours = UnityEngine.Object.FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include);
-#else
-            var behaviours = UnityEngine.Object.FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-#endif
             int count = 0;
             foreach (var behaviour in behaviours) count += Registry.Register(behaviour);
             return count;

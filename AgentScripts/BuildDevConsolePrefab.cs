@@ -22,14 +22,14 @@ public static class BuildDevConsolePrefab
         EditorUtility.SetDirty(panelSettings);
 
         var go = new GameObject("DevConsole");
-        var doc = go.AddComponent<UIDocument>();
-        doc.panelSettings = panelSettings;
-        doc.visualTreeAsset = uxml;
+        var panelRenderer = go.AddComponent<PanelRenderer>();
+        panelRenderer.panelSettings = panelSettings;
+        panelRenderer.visualTreeAsset = uxml;
         var console = go.AddComponent<MaximBecht.DevConsole.DevConsoleView>();
         var tooltip = go.AddComponent<MaximBecht.DevConsole.TooltipController>();
-        tooltip.uiDocument = doc;
+        tooltip.panelRenderer = panelRenderer;
         var so = new SerializedObject(console);
-        so.FindProperty("uiDoc").objectReferenceValue = doc;
+        so.FindProperty("panelRenderer").objectReferenceValue = panelRenderer;
         so.ApplyModifiedPropertiesWithoutUndo();
 
         var prefab = PrefabUtility.SaveAsPrefabAsset(go, PrefabPath);

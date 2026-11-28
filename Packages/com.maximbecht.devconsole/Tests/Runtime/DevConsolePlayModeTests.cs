@@ -29,7 +29,7 @@ namespace MaximBecht.DevConsole.Tests
         private GameObject consoleObject;
         private DevConsoleView view;
 
-        private VisualElement Output => view.GetComponent<UIDocument>().rootVisualElement.Q(className: "output");
+        private VisualElement Output => view.RootElement.Q(className: "output");
         private string[] Lines => Output.Children().OfType<Label>().Select(l => l.text).ToArray();
 
         [UnitySetUp]
@@ -41,7 +41,7 @@ namespace MaximBecht.DevConsole.Tests
             Assert.IsNotNull(prefab, $"Prefab missing at {PrefabPath}");
             consoleObject = Object.Instantiate(prefab);
             view = consoleObject.GetComponent<DevConsoleView>();
-            yield return null; // let UIDocument build its tree
+            yield return null; // let the PanelRenderer build its tree
 #else
             Assert.Ignore("Prefab-based tests run in the Editor only.");
             yield break;
