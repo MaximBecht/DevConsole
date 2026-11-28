@@ -43,3 +43,5 @@ First release as a UPM package (Unity 6000.6+, verified on 6000.6.11f1).
 - Every log line leaked a mouse-move callback.
 - Static font assets could not be rendered by Unity 6.6's text system.
 - Destroyed objects stayed registered; state leaked between Play sessions without a domain reload.
+
+[0.1.0]: https://github.com/MaximBecht/DevConsole/releases/tag/v0.1.0
