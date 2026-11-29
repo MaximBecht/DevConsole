@@ -10,16 +10,16 @@ UI Toolkit, so it works the same under the Built-in Render Pipeline, URP and HDR
 **Package Manager → + → Install package from git URL…**
 
 ```
-https://github.com/MaximBecht/DevConsole.git?path=/Packages/com.maximbecht.devconsole#v0.1.0
+https://github.com/MaximBecht/DevConsole.git?path=/Packages/com.maximbecht.devconsole#v0.2.0
 ```
 
 or in `Packages/manifest.json`:
 
 ```json
-"com.maximbecht.devconsole": "https://github.com/MaximBecht/DevConsole.git?path=/Packages/com.maximbecht.devconsole#v0.1.0"
+"com.maximbecht.devconsole": "https://github.com/MaximBecht/DevConsole.git?path=/Packages/com.maximbecht.devconsole#v0.2.0"
 ```
 
-**Updating:** change the tag (`#v0.1.0` → `#v0.2.0`). Without a tag the package is locked to the
+**Updating:** change the tag (`#v0.2.0` → `#v0.3.0`). Without a tag the package is locked to the
 commit in `packages-lock.json` until you press *Update* in the Package Manager. Pin tags in games you ship.
 
 ## Quick start

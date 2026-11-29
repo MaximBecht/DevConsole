@@ -1,6 +1,6 @@
 {
   "name": "com.maximbecht.devconsole",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "displayName": "DevConsole",
   "description": "In-game developer console for Unity (UI Toolkit). Expose fields, properties and methods as console commands with [ConsoleParameter] and [ConsoleMethod], mirror Debug.Log output in-game and inspect stack traces.",
   "unity": "6000.6",

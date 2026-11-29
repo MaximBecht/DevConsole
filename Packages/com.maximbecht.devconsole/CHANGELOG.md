@@ -6,6 +6,8 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Changed
 - The output is a virtualized list over a fixed-size message buffer: only visible rows are built,
   and the view is refreshed at most once per frame. A burst of 10,000 logs now takes about 1 ms
@@ -21,7 +23,6 @@ All notable changes to this package are documented here. The format follows
   on a transparent track. It is dim while idle and brightens on hover and while you scroll. The bar
   keeps its own gutter, so lines wrap before it and never run under it
   ([#3](https://github.com/MaximBecht/DevConsole/issues/3)).
-
 - Suggestions can be clicked: the command replaces the typed command word in the input, arguments
   already typed are kept, and the input gets the focus back with the caret at the end. Hovering a
   suggestion lights its row instead of turning the text red
@@ -33,7 +34,6 @@ All notable changes to this package are documented here. The format follows
   `heal 50` becomes `pm_heal 50`. Tab no longer fills in just the part several names share, and
   `CommandRegistry.Complete` now returns the input completed with the best match
   ([#7](https://github.com/MaximBecht/DevConsole/issues/7)).
-
 - The tooltip of a line shows the frame that logged it, such as `PlayerStats.cs:42 PlayerStats.Update`,
   instead of the whole stack trace ([#6](https://github.com/MaximBecht/DevConsole/issues/6)).
 
@@ -115,4 +115,6 @@ First release as a UPM package (Unity 6000.6+, verified on 6000.6.11f1).
 - Static font assets could not be rendered by Unity 6.6's text system.
 - Destroyed objects stayed registered; state leaked between Play sessions without a domain reload.
 
+[Unreleased]: https://github.com/MaximBecht/DevConsole/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/MaximBecht/DevConsole/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/MaximBecht/DevConsole/releases/tag/v0.1.0

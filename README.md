@@ -12,5 +12,5 @@ Developer console for Unity games, distributed as a UPM package.
 Install into a game:
 
 ```
-https://github.com/MaximBecht/DevConsole.git?path=/Packages/com.maximbecht.devconsole#v0.1.0
+https://github.com/MaximBecht/DevConsole.git?path=/Packages/com.maximbecht.devconsole#v0.2.0
 ```
