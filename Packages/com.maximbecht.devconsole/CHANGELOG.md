@@ -26,8 +26,17 @@ All notable changes to this package are documented here. The format follows
   already typed are kept, and the input gets the focus back with the caret at the end. Hovering a
   suggestion lights its row instead of turning the text red
   ([#5](https://github.com/MaximBecht/DevConsole/issues/5)).
+- Tab completion follows the suggestions. They are ranked: exact match first, then names that
+  start with the typed word, then names that only contain it, alphabetical within each group. The
+  top one is highlighted; Tab puts it in, Tab again moves on to the next one and Shift+Tab back,
+  always through the suggestions for what was typed. Only the command word is replaced, so
+  `heal 50` becomes `pm_heal 50`. Tab no longer fills in just the part several names share, and
+  `CommandRegistry.Complete` now returns the input completed with the best match
+  ([#7](https://github.com/MaximBecht/DevConsole/issues/7)).
 
 ### Fixed
+- Tab completes every suggested command. It used to complete only names starting with the typed
+  word while the list also showed names that merely contain it.
 - The suggestion list no longer runs off screen or squeezes the console. It is as tall as its
   rows, at most ten, and never taller than the space left under the console; the rest scroll
   with the mouse wheel. The wheel event stops in the list, and the list takes no space below its

@@ -253,6 +253,10 @@ namespace MaximBecht.DevConsole.Tests
             SendKey(KeyCode.Tab);
             Assert.AreEqual("history ", view.InputField.value);
 
+            view.InputField.value = "story";
+            SendKey(KeyCode.Tab);
+            Assert.AreEqual("history ", view.InputField.value, "also a name that only contains the word");
+
             SendKey(KeyCode.UpArrow);
             Assert.AreEqual("echo recalled", view.InputField.value);
 
@@ -649,11 +653,89 @@ namespace MaximBecht.DevConsole.Tests
             Assert.AreEqual("pm_heal ", view.InputField.value, "a space follows when there are no arguments");
         }
 
+        private string[] SuggestedNames => view.SuggestionListView.itemsSource.Cast<CommandSuggestion>().Select(s => s.Name).ToArray();
+
+        private Label HighlightedRow => SuggestionRows.SingleOrDefault(l => l.ClassListContains("suggestion--highlighted"));
+
+        [UnityTest]
+        public IEnumerator Suggestions_TopOneIsHighlighted_TabCyclesThroughThem_KeepingArguments()
+        {
+            foreach (var name in new[] { "cyc_b", "cyc", "x_cyc", "cyc_a" }) DevConsole.AddCommand(name, (int n) => { });
+            view.OpenConsole();
+            yield return null;
+            view.InputField.value = "cyc 5";
+            yield return null;
+
+            CollectionAssert.AreEqual(new[] { "cyc", "cyc_a", "cyc_b", "x_cyc" }, SuggestedNames, "exact, prefix, contains");
+            Assert.AreEqual(0, view.HighlightedSuggestion);
+            Assert.IsNotNull(HighlightedRow, "the top suggestion is highlighted");
+            StringAssert.StartsWith("cyc ", HighlightedRow.text);
+
+            var expected = new[] { "cyc 5", "cyc_a 5", "cyc_b 5", "x_cyc 5", "cyc 5" };
+            foreach (var text in expected)
+            {
+                SendKey(KeyCode.Tab);
+                Assert.AreEqual(text, view.InputField.value);
+            }
+            yield return null;
+            CollectionAssert.AreEqual(new[] { "cyc", "cyc_a", "cyc_b", "x_cyc" }, SuggestedNames, "the list still belongs to what was typed");
+
+            SendKey(KeyCode.Tab, EventModifiers.Shift);
+            Assert.AreEqual("x_cyc 5", view.InputField.value, "Shift+Tab goes back, wrapping around");
+            SendKey(KeyCode.Tab, EventModifiers.Shift);
+            Assert.AreEqual("cyc_b 5", view.InputField.value);
+            yield return null;
+            StringAssert.StartsWith("cyc_b ", HighlightedRow.text, "the highlight follows");
+
+            view.InputField.value = "cyc_";
+            yield return null;
+            CollectionAssert.AreEqual(new[] { "cyc_a", "cyc_b" }, SuggestedNames, "typing starts over");
+            SendKey(KeyCode.Tab);
+            Assert.AreEqual("cyc_a ", view.InputField.value, "from the top, with a space when no arguments follow");
+        }
+
+        [UnityTest]
+        public IEnumerator Suggestions_ClickThenTab_GoesOnFromTheClickedOne()
+        {
+            foreach (var name in new[] { "clk_a", "clk_b", "clk_c" }) DevConsole.AddCommand(name, () => { });
+            view.OpenConsole();
+            yield return null;
+            view.InputField.value = "clk";
+            for (int f = 0; f < 3; f++) yield return null;
+
+            Click(SuggestionRow("clk_b"));
+            yield return null;
+            Assert.AreEqual("clk_b ", view.InputField.value);
+            SendKey(KeyCode.Tab);
+            Assert.AreEqual("clk_c ", view.InputField.value);
+        }
+
+        [UnityTest]
+        public IEnumerator Suggestions_HighlightedOne_IsScrolledIntoView()
+        {
+            yield return TypeWithMatches(40);
+            SendKey(KeyCode.Tab);
+            SendKey(KeyCode.Tab, EventModifiers.Shift); // wraps to the last one
+            Assert.AreEqual("sg40_39 ", view.InputField.value);
+            for (int f = 0; f < 3; f++) yield return null;
+
+            var row = HighlightedRow;
+            Assert.IsNotNull(row, "the last row is built");
+            StringAssert.StartsWith("sg40_39", row.text);
+            var viewport = SuggestionScroll.contentViewport.worldBound;
+            Assert.GreaterOrEqual(row.worldBound.yMin, viewport.yMin - 0.5f);
+            Assert.LessOrEqual(row.worldBound.yMax, viewport.yMax + 0.5f, "and fully visible");
+
+            SendKey(KeyCode.Tab); // back to the first one
+            for (int f = 0; f < 3; f++) yield return null;
+            Assert.AreEqual(0f, SuggestionScroll.scrollOffset.y, 0.5f);
+        }
+
         #endregion
 
-        private void SendKey(KeyCode key)
+        private void SendKey(KeyCode key, EventModifiers modifiers = EventModifiers.None)
         {
-            using (var ev = KeyDownEvent.GetPooled('\0', key, EventModifiers.None))
+            using (var ev = KeyDownEvent.GetPooled('\0', key, modifiers))
             {
                 ev.target = view.InputField;
                 view.InputField.SendEvent(ev);

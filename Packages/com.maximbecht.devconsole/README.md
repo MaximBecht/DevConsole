@@ -79,8 +79,11 @@ Destroyed objects are dropped automatically.
 | `heal` / `heal 25`      | calls the method (missing args use their defaults)  |
 | `say "hello world"`     | quotes keep spaces together                         |
 
-**Up/Down** walk through the history, **Tab** completes the command name. Clicking a suggestion
-below the input puts its name in place of the typed one and keeps any arguments. Names are case-insensitive,
+**Up/Down** walk through the history. Below the input, the commands whose name contains the typed
+word are suggested: an exact match first, then names that start with it, then the rest. **Tab**
+puts the highlighted one in place of the typed command word and keeps any arguments (`hea 25`
+becomes `heal 25`); pressing **Tab** again moves on to the next suggestion, **Shift+Tab** back.
+Clicking a suggestion does the same. Names are case-insensitive,
 and numbers always use `.` as the decimal separator, whatever the OS locale.
 Supported types: numbers, `bool` (`true/false/1/0/on/off`), `string`, enums, `Vector2/3/4`, and
 `Color` (`#ff8800`, `red`, `1,0.5,0`).

@@ -58,6 +58,14 @@ namespace MaximBecht.DevConsole
         private TooltipController tooltipController;
 
         private readonly List<CommandSuggestion> suggestionList = new List<CommandSuggestion>();
+
+        // The suggestions belong to what the user typed. Tab accepts the highlighted one; once one is
+        // accepted (cycling), Tab / Shift+Tab move on through the same list instead of searching for
+        // the inserted name. acceptedInput is the text that put in, so its change event is not taken
+        // for typing.
+        private int highlightedSuggestion = -1;
+        private bool cyclingSuggestions;
+        private string acceptedInput;
         private ConsoleBuffer<ConsoleEntry> entries;
 
         // Application.logMessageReceivedThreaded can fire on any thread; UI Toolkit may only be touched
@@ -380,7 +388,7 @@ namespace MaximBecht.DevConsole
                     Swallow(ev);
                     return;
                 case KeyCode.Tab:
-                    CompleteInput();
+                    CycleSuggestions(ev.shiftKey ? -1 : 1);
                     Swallow(ev);
                     return;
             }
@@ -429,21 +437,42 @@ namespace MaximBecht.DevConsole
             }
         }
 
-        internal void CompleteInput()
+        /// <summary>The suggestion Tab accepts, or -1 while there are none.</summary>
+        internal int HighlightedSuggestion => highlightedSuggestion;
+
+        /// <summary>
+        /// Tab (step 1) and Shift+Tab (step -1). The first press accepts the highlighted suggestion;
+        /// further presses move the highlight by <paramref name="step"/>, wrapping around, and accept it.
+        /// </summary>
+        internal void CycleSuggestions(int step)
         {
-            string completed = DevConsole.Registry.Complete(inputField.value);
-            if (completed != null) SetInput(completed);
+            int count = suggestionList.Count;
+            if (count == 0) return;
+            int index = cyclingSuggestions
+                ? ((highlightedSuggestion + step) % count + count) % count
+                : Mathf.Clamp(highlightedSuggestion, 0, count - 1);
+            AcceptSuggestion(index);
         }
 
         /// <summary>
         /// Puts the suggestion's command into the input in place of the typed command word, keeping
-        /// any arguments, and gives the field the focus back with the caret at the end.
+        /// any arguments, and highlights it. The list stays as it is, so Tab goes on from there.
         /// </summary>
         internal void AcceptSuggestion(int index)
         {
             if (inputField == null || index < 0 || index >= suggestionList.Count) return;
-            SetInput(CommandRegistry.ReplaceCommandWord(inputField.value, suggestionList[index].Name));
-            FocusInput();
+            cyclingSuggestions = true;
+            HighlightSuggestion(index);
+            acceptedInput = CommandRegistry.ReplaceCommandWord(inputField.value, suggestionList[index].Name);
+            SetInput(acceptedInput);
+        }
+
+        private void HighlightSuggestion(int index)
+        {
+            highlightedSuggestion = index;
+            if (suggestionListView == null) return;
+            suggestionListView.RefreshItems();
+            if (index >= 0) suggestionListView.ScrollToItem(index);
         }
 
         // Clicking the list takes the focus from the field; it has to be set again, after the click.
@@ -467,8 +496,13 @@ namespace MaximBecht.DevConsole
 
         private void OnInputChanged(ChangeEvent<string> evt)
         {
+            if (acceptedInput != null && evt.newValue == acceptedInput) return; // a suggestion was put in
+            acceptedInput = null;
+            cyclingSuggestions = false;
+
             suggestionList.Clear();
             suggestionList.AddRange(DevConsole.Registry.Suggest(evt.newValue));
+            highlightedSuggestion = suggestionList.Count > 0 ? 0 : -1;
             if (suggestionListView == null) return;
             // USS shrinks it further when less space is left under the console (flex-shrink).
             suggestionListView.style.height = Mathf.Min(suggestionList.Count, MaxVisibleSuggestions) * SuggestionRowHeight;
@@ -802,6 +836,7 @@ namespace MaximBecht.DevConsole
             {
                 if (evt.button != 0 || label.userData is not int index) return;
                 AcceptSuggestion(index);
+                FocusInput();
                 evt.StopPropagation();
             });
             return label;
@@ -812,6 +847,7 @@ namespace MaximBecht.DevConsole
             var label = (Label)element;
             label.userData = index;
             label.text = suggestionList[index].Text;
+            label.EnableInClassList("suggestion--highlighted", index == highlightedSuggestion);
         }
 
         // The scroll view lets the wheel through once it reaches an end, so it would bubble on to
