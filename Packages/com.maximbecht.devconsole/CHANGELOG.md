@@ -13,6 +13,10 @@ All notable changes to this package are documented here. The format follows
   ([#1](https://github.com/MaximBecht/DevConsole/issues/1)).
 - Lines logged while the console is closed are stored and only drawn when it opens.
 - Messages longer than 10,000 characters are shortened on screen; the full message is kept.
+- The output only follows new lines while it is scrolled to the bottom. Scroll up and it stays
+  where it is, even while `maxLines` trims old lines, and a "↓ N new" button shows what arrived
+  since. Clicking it, scrolling back to the bottom or submitting a command follows again
+  ([#2](https://github.com/MaximBecht/DevConsole/issues/2)).
 
 ### Fixed
 - Logs written earlier in the same frame no longer appear between a command's `> echo` line and its result.

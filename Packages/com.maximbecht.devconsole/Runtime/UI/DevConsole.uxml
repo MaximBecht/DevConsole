@@ -2,7 +2,10 @@
     <Style src="DevConsole.uss" />
     <ui:VisualElement name="Root" picking-mode="Ignore" class="root">
         <ui:VisualElement name="Console" class="console">
-            <ui:ListView name="Output" virtualization-method="DynamicHeight" selection-type="None" focusable="false" class="output" />
+            <ui:VisualElement name="OutputArea" class="output-area">
+                <ui:ListView name="Output" virtualization-method="DynamicHeight" selection-type="None" focusable="false" class="output" />
+                <ui:Button name="NewLinesPill" focusable="false" class="new-lines-pill" />
+            </ui:VisualElement>
             <ui:TextField name="Input" class="textField" />
         </ui:VisualElement>
         <ui:ListView name="SuggestionListView" class="suggestionListView" />

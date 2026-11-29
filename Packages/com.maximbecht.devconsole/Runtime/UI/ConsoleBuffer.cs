@@ -50,14 +50,19 @@ namespace MaximBecht.DevConsole
         }
 
         /// <summary>Adds an item; returns true when the oldest item was dropped to make room.</summary>
-        public bool Add(T item)
+        public bool Add(T item) => Add(item, out _);
+
+        /// <summary>Adds an item; returns true and the dropped item when the oldest one made room.</summary>
+        public bool Add(T item, out T dropped)
         {
             if (count < items.Length)
             {
                 items[(head + count) % items.Length] = item;
                 count++;
+                dropped = default;
                 return false;
             }
+            dropped = items[head];
             items[head] = item;
             head = (head + 1) % items.Length;
             return true;

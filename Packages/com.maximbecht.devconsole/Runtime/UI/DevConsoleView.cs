@@ -38,11 +38,16 @@ namespace MaximBecht.DevConsole
         // rebuilt. The entry keeps the full message, only the displayed text is cut.
         internal const int MaxDisplayChars = 10_000;
 
+        // The output follows new lines while it is scrolled to within this many pixels of the bottom.
+        internal const float AttachThreshold = 4f;
+
         private static DevConsoleView instance;
 
         private VisualElement rootVisualElement;
         private TextField inputField;
         private ListView outputListView;
+        private ScrollView outputScrollView;
+        private Button newLinesPill;
         private ListView suggestionListView;
         private TooltipController tooltipController;
 
@@ -62,6 +67,23 @@ namespace MaximBecht.DevConsole
         private bool outputDirty;
         private bool outputRefreshScheduled;
 
+        // Sticky scrolling. While following, the list shows the buffer and stays scrolled to its end.
+        // Once the user scrolls up it shows a frozen copy instead (see StopFollowingOutput), so lines
+        // trimmed by maxLines do not pull the text being read away. The pill counts the new lines.
+        private bool followOutput = true;
+        private readonly List<ConsoleEntry> frozenOutput = new List<ConsoleEntry>();
+        private readonly List<ConsoleEntry> droppedSinceRefresh = new List<ConsoleEntry>();
+        private int unseenLines;
+        private int shownUnseenLines = -1;
+        private float heldScrollValue;
+        private bool scrollHoldScheduled;
+        private int scrollHoldChecks;
+        private bool adjustingScroll;
+        private bool pointerScrolling;
+        private int wheelFrame = -1;
+        private int wheelDirection;
+        private float wheelStartValue;
+
         /// <summary>The active console, if any.</summary>
         public static DevConsoleView Instance => instance;
 
@@ -77,6 +99,7 @@ namespace MaximBecht.DevConsole
                 maxLines = Mathf.Max(10, value);
                 if (entries != null && entries.Capacity != maxLines)
                 {
+                    for (int i = 0; i < entries.Count - maxLines; i++) OnDropped(entries[i]);
                     entries.Capacity = maxLines;
                     MarkOutputDirty();
                 }
@@ -89,6 +112,13 @@ namespace MaximBecht.DevConsole
         internal TextField InputField => inputField;
         internal VisualElement RootElement => rootVisualElement;
         internal ListView OutputListView => outputListView;
+        internal Button NewLinesPill => newLinesPill;
+
+        /// <summary>True while the output follows new lines; false once the user scrolled up.</summary>
+        internal bool IsFollowingOutput => followOutput;
+
+        /// <summary>Lines that arrived since the user scrolled up (the number on the pill).</summary>
+        internal int UnseenLineCount => unseenLines;
 
         /// <summary>The output, oldest first; at most <see cref="MaxLines"/> entries.</summary>
         internal ConsoleBuffer<ConsoleEntry> Entries => entries ??= new ConsoleBuffer<ConsoleEntry>(Mathf.Max(10, maxLines));
@@ -161,6 +191,8 @@ namespace MaximBecht.DevConsole
             inputField = root.Q<TextField>(className: "textField");
             outputListView = root.Q<ListView>(className: "output");
             suggestionListView = root.Q<ListView>(className: "suggestionListView");
+            newLinesPill = root.Q<Button>(className: "new-lines-pill");
+            if (newLinesPill != null) newLinesPill.clicked += FollowOutput;
             InitOutputListView();
             InitSuggestionListView();
 
@@ -183,9 +215,16 @@ namespace MaximBecht.DevConsole
                 inputField.UnregisterCallback<NavigationMoveEvent>(OnNavigationMove, TrickleDown.TrickleDown);
                 inputField.UnregisterValueChangedCallback(OnInputChanged);
             }
+            if (outputScrollView != null) UnregisterOutputScrollCallbacks();
+            if (newLinesPill != null) newLinesPill.clicked -= FollowOutput;
             rootVisualElement = null;
             inputField = null;
             outputListView = null;
+            outputScrollView = null;
+            newLinesPill = null;
+            shownUnseenLines = -1;
+            scrollHoldScheduled = false;
+            pointerScrolling = false;
             suggestionListView = null;
             outputRefreshScheduled = false;
         }
@@ -236,6 +275,8 @@ namespace MaximBecht.DevConsole
 
             historyIndex = -1;
             DevConsole.AddToHistory(command);
+            // The user wants to see the result.
+            FollowOutput();
             // Logs queued earlier this frame belong before the echo, not between it and the result.
             DrainPendingLogs();
             AddEntry(new ConsoleEntry("> " + command, null, LogType.Log, isInput: true));
@@ -253,7 +294,8 @@ namespace MaximBecht.DevConsole
         public void Clear()
         {
             Entries.Clear();
-            MarkOutputDirty();
+            droppedSinceRefresh.Clear();
+            FollowOutput();
         }
 
         #endregion
@@ -405,9 +447,29 @@ namespace MaximBecht.DevConsole
 
         private void AddEntry(ConsoleEntry entry)
         {
-            Entries.Add(entry);
+            Append(entry);
             MarkOutputDirty();
         }
+
+        private void Append(ConsoleEntry entry)
+        {
+            if (Entries.Add(entry, out var dropped)) OnDropped(dropped);
+            if (!followOutput)
+            {
+                unseenLines++;
+                if (frozenOutput.Count < FrozenOutputLimit) frozenOutput.Add(entry);
+            }
+        }
+
+        // Remembers lines trimmed while the list still shows them, so that scrolling up right now
+        // can freeze exactly what is on screen (see StopFollowingOutput).
+        private void OnDropped(ConsoleEntry dropped)
+        {
+            if (followOutput && isOpen && outputListView != null) droppedSinceRefresh.Add(dropped);
+        }
+
+        // While scrolled up, new lines are kept up to MaxLines more than the buffer holds.
+        private int FrozenOutputLimit => 2 * maxLines;
 
         // The list view is refreshed and scrolled at most once per panel update, however many lines
         // arrived, and not at all while the console is closed.
@@ -415,6 +477,7 @@ namespace MaximBecht.DevConsole
         {
             outputDirty = true;
             if (isOpen) ScheduleOutputRefresh();
+            UpdateNewLinesPill();
         }
 
         private void ScheduleOutputRefresh()
@@ -429,9 +492,181 @@ namespace MaximBecht.DevConsole
             outputRefreshScheduled = false;
             if (!outputDirty || outputListView == null) return;
             outputDirty = false;
+            droppedSinceRefresh.Clear();
 
+            adjustingScroll = true;
             outputListView.RefreshItems();
-            if (entries.Count > 0) outputListView.ScrollToItem(entries.Count - 1);
+            adjustingScroll = false;
+            // When scrolled up nothing else is needed: the frozen copy only grows below the view.
+            if (followOutput && Entries.Count > 0)
+            {
+                adjustingScroll = true;
+                outputListView.ScrollToItem(Entries.Count - 1);
+                adjustingScroll = false;
+            }
+        }
+
+        /// <summary>Scrolls to the newest line and follows new lines again (the pill does this).</summary>
+        internal void FollowOutput()
+        {
+            if (!followOutput)
+            {
+                followOutput = true;
+                SetOutputSource(Entries);
+                frozenOutput.Clear();
+            }
+            unseenLines = 0;
+            outputDirty = true;
+            if (isOpen) ScheduleOutputRefresh();
+            UpdateNewLinesPill();
+        }
+
+        // Switches the list to a copy of what it shows: the lines trimmed since its last refresh plus
+        // the buffer. From here on lines are only appended to the copy, never removed from its top, so
+        // the line being read keeps its index and its place on screen.
+        private void StopFollowingOutput()
+        {
+            followOutput = false;
+            unseenLines = 0;
+            frozenOutput.Clear();
+            frozenOutput.AddRange(droppedSinceRefresh);
+            droppedSinceRefresh.Clear();
+            var buffer = Entries;
+            for (int i = 0; i < buffer.Count; i++) frozenOutput.Add(buffer[i]);
+            SetOutputSource(frozenOutput);
+            UpdateNewLinesPill();
+        }
+
+        private void SetOutputSource(System.Collections.IList source)
+        {
+            if (outputListView == null || outputListView.itemsSource == source) return;
+            adjustingScroll = true;
+            outputListView.itemsSource = source; // refreshes the items
+            adjustingScroll = false;
+        }
+
+        // Only the user's own scrolling (wheel, scroll bar, touch drag) attaches or detaches. The list
+        // view also moves the scroller itself while it refreshes, which must not count.
+        private void RegisterOutputScrollCallbacks()
+        {
+            outputScrollView.verticalScroller.valueChanged += OnOutputScrolled;
+            outputScrollView.RegisterCallback<WheelEvent>(OnOutputWheel, TrickleDown.TrickleDown);
+            outputScrollView.RegisterCallback<PointerDownEvent>(OnOutputPointerDown, TrickleDown.TrickleDown);
+            outputScrollView.RegisterCallback<PointerUpEvent>(OnOutputPointerUp, TrickleDown.TrickleDown);
+            outputScrollView.RegisterCallback<PointerCancelEvent>(OnOutputPointerUp, TrickleDown.TrickleDown);
+        }
+
+        private void UnregisterOutputScrollCallbacks()
+        {
+            outputScrollView.verticalScroller.valueChanged -= OnOutputScrolled;
+            outputScrollView.UnregisterCallback<WheelEvent>(OnOutputWheel, TrickleDown.TrickleDown);
+            outputScrollView.UnregisterCallback<PointerDownEvent>(OnOutputPointerDown, TrickleDown.TrickleDown);
+            outputScrollView.UnregisterCallback<PointerUpEvent>(OnOutputPointerUp, TrickleDown.TrickleDown);
+            outputScrollView.UnregisterCallback<PointerCancelEvent>(OnOutputPointerUp, TrickleDown.TrickleDown);
+        }
+
+        // Runs before the scroll view applies the wheel; OnOutputScrolled acts once the scroller moved.
+        // In the same frame the list may move the scroller too (pulling it back down, see
+        // HoldUserScroll), so only movement in the wheel's direction counts as the user's.
+        private void OnOutputWheel(WheelEvent evt)
+        {
+            if (evt.delta.y == 0) return;
+            wheelFrame = Time.frameCount;
+            wheelDirection = evt.delta.y > 0 ? 1 : -1;
+            wheelStartValue = outputScrollView.verticalScroller.value;
+        }
+
+        private void OnOutputPointerDown(PointerDownEvent evt)
+        {
+            // A mouse scrolls with the scroll bar only; touch and pen also drag the content.
+            if (evt.pointerType != UnityEngine.UIElements.PointerType.mouse || outputScrollView.verticalScroller.Contains(evt.target as VisualElement))
+            {
+                pointerScrolling = true;
+            }
+        }
+
+        private void OnOutputPointerUp(EventBase evt)
+        {
+            if (!pointerScrolling) return;
+            pointerScrolling = false;
+            OnUserScrolled();
+        }
+
+        private void OnOutputScrolled(float value)
+        {
+            if (adjustingScroll || !isOpen) return;
+
+            if (pointerScrolling)
+            {
+                OnUserScrolled();
+            }
+            else if (wheelFrame == Time.frameCount && (value - wheelStartValue) * wheelDirection > 0)
+            {
+                if (wheelDirection < 0 && followOutput && !IsOutputAtBottom()) StopFollowingOutput();
+                else if (wheelDirection > 0 && !followOutput && IsOutputAtBottom()) FollowOutput();
+            }
+            else
+            {
+                return; // moved by the list, not by the user
+            }
+
+            if (!followOutput) HoldUserScroll(value);
+        }
+
+        private void OnUserScrolled()
+        {
+            bool atBottom = IsOutputAtBottom();
+            if (atBottom && !followOutput) FollowOutput();
+            else if (!atBottom && followOutput) StopFollowingOutput();
+        }
+
+        // While following, every refresh calls ListView.ScrollToItem, which keeps the list forced to
+        // the newest item until its next layout update. A scroll that arrives before then is applied
+        // and then silently undone: the view jumps back down. This is the scroll position the user
+        // chose; RestoreUserScroll puts it back over the next few frames until the list keeps it.
+        private void HoldUserScroll(float value)
+        {
+            heldScrollValue = value;
+            scrollHoldChecks = 0;
+            if (scrollHoldScheduled) return;
+            scrollHoldScheduled = true;
+            outputListView.schedule.Execute(RestoreUserScroll);
+        }
+
+        private void RestoreUserScroll()
+        {
+            scrollHoldScheduled = false;
+            if (followOutput || outputScrollView == null) return;
+            var scroller = outputScrollView.verticalScroller;
+            if (Mathf.Abs(scroller.value - heldScrollValue) >= 0.5f && heldScrollValue <= scroller.highValue)
+            {
+                adjustingScroll = true;
+                outputScrollView.scrollOffset = new Vector2(outputScrollView.scrollOffset.x, heldScrollValue);
+                adjustingScroll = false;
+            }
+            if (++scrollHoldChecks < 5)
+            {
+                scrollHoldScheduled = true;
+                outputListView.schedule.Execute(RestoreUserScroll);
+            }
+        }
+
+        private bool IsOutputAtBottom()
+        {
+            var scroller = outputScrollView.verticalScroller;
+            return scroller.value >= scroller.highValue - AttachThreshold;
+        }
+
+        private void UpdateNewLinesPill()
+        {
+            if (newLinesPill == null) return;
+            bool show = !followOutput && unseenLines > 0;
+            newLinesPill.EnableInClassList("new-lines-pill--visible", show);
+            if (show && unseenLines != shownUnseenLines)
+            {
+                shownUnseenLines = unseenLines;
+                newLinesPill.text = $"↓ {unseenLines:N0} new";
+            }
         }
 
         // Application.logMessageReceivedThreaded handler; any thread. Internal so tests can feed it directly.
@@ -445,7 +680,7 @@ namespace MaximBecht.DevConsole
             bool any = false;
             while (pendingLogs.TryDequeue(out var log))
             {
-                Entries.Add(new ConsoleEntry(log.message, log.stackTrace, log.type));
+                Append(new ConsoleEntry(log.message, log.stackTrace, log.type));
                 any = true;
             }
             if (any) MarkOutputDirty();
@@ -455,7 +690,7 @@ namespace MaximBecht.DevConsole
         {
             if (outputListView == null) return;
 
-            outputListView.itemsSource = Entries;
+            outputListView.itemsSource = followOutput ? Entries : frozenOutput;
             outputListView.virtualizationMethod = CollectionVirtualizationMethod.DynamicHeight;
             outputListView.selectionType = SelectionType.None;
             outputListView.focusable = false;
@@ -463,16 +698,17 @@ namespace MaximBecht.DevConsole
             outputListView.makeItem = MakeOutputRow;
             outputListView.bindItem = BindOutputRow;
 
-            var scroller = outputListView.Q<ScrollView>();
-            if (scroller != null)
-            {
-                scroller.scrollDecelerationRate = 0.135f;
-                scroller.elasticity = 0.1f;
-            }
+            outputScrollView = outputListView.Q<ScrollView>();
+            outputScrollView.scrollDecelerationRate = 0.135f;
+            outputScrollView.elasticity = 0.1f;
+            RegisterOutputScrollCallbacks();
 
+            adjustingScroll = true;
             outputListView.Rebuild();
+            adjustingScroll = false;
             outputDirty = true;
             if (isOpen) ScheduleOutputRefresh();
+            UpdateNewLinesPill();
         }
 
         private VisualElement MakeOutputRow()
@@ -487,7 +723,7 @@ namespace MaximBecht.DevConsole
         private void BindOutputRow(VisualElement element, int index)
         {
             var label = (Label)element;
-            var entry = entries[index];
+            var entry = (ConsoleEntry)outputListView.itemsSource[index];
             label.userData = entry;
             label.text = entry.Message.Length <= MaxDisplayChars
                 ? entry.Message

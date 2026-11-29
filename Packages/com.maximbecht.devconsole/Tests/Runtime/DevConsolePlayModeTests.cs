@@ -272,6 +272,184 @@ namespace MaximBecht.DevConsole.Tests
             Assert.AreEqual("spam 199", Lines.Last());
         }
 
+        #region Sticky scrolling
+
+        private ScrollView OutputScroll => view.OutputListView.Q<ScrollView>();
+
+        // The row at the top edge of the viewport and its top, relative to the viewport.
+        private (ConsoleEntry entry, float top) TopVisibleRow()
+        {
+            float viewportTop = OutputScroll.contentViewport.worldBound.yMin;
+            var row = RenderedRows.Where(r => r.worldBound.yMax > viewportTop + 0.5f).OrderBy(r => r.worldBound.yMin).First();
+            return ((ConsoleEntry)row.userData, row.worldBound.yMin - viewportTop);
+        }
+
+        private Label RowOf(ConsoleEntry entry) => RenderedRows.FirstOrDefault(r => r.userData == entry);
+
+        private bool NewestIsVisible()
+        {
+            var row = RowOf(view.Entries.Last());
+            return row != null && row.worldBound.yMax <= OutputScroll.contentViewport.worldBound.yMax + 1f;
+        }
+
+        private static string Message(int i, bool mixedHeights) =>
+            mixedHeights && i % 7 == 0 ? $"multi {i}\nsecond line\nthird line" : "spam " + i;
+
+        private IEnumerator OpenWithLines(int count, bool mixedHeights = false)
+        {
+            view.MaxLines = 200;
+            view.OpenConsole();
+            for (int i = 0; i < count; i++) view.HandleLog(Message(i, mixedHeights), "", LogType.Log);
+            for (int f = 0; f < 5; f++) yield return null;
+        }
+
+        // Scrolls the way the user does, with the mouse wheel (positive pixels scroll up).
+        private void Wheel(float pixels)
+        {
+            var imgui = new Event { type = EventType.ScrollWheel, delta = new Vector2(0, -pixels / OutputScroll.mouseWheelScrollSize) };
+            using (var wheel = WheelEvent.GetPooled(imgui))
+            {
+                wheel.target = OutputScroll.contentViewport;
+                OutputScroll.contentViewport.SendEvent(wheel);
+            }
+        }
+
+        private IEnumerator ScrollUp(float pixels)
+        {
+            Wheel(pixels);
+            for (int f = 0; f < 3; f++) yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator Output_FollowsNewLines_WhileAtTheBottom([Values(false, true)] bool mixedHeights)
+        {
+            yield return OpenWithLines(300, mixedHeights);
+            int counter = 300;
+            for (int f = 0; f < 60; f++)
+            {
+                for (int i = 0; i < 10; i++) view.HandleLog(Message(counter++, mixedHeights), "", LogType.Log);
+                yield return null;
+                Assert.IsTrue(view.IsFollowingOutput, $"still attached in frame {f}");
+            }
+            yield return null;
+            Assert.IsTrue(NewestIsVisible(), "the newest line is visible");
+        }
+
+        [UnityTest]
+        public IEnumerator Output_ScrolledUp_StaysPut_WhileOldLinesAreTrimmed([Values(false, true)] bool mixedHeights)
+        {
+            yield return OpenWithLines(300, mixedHeights);
+            yield return ScrollUp(400);
+            Assert.IsFalse(view.IsFollowingOutput, "scrolling up detaches");
+
+            var (anchor, top) = TopVisibleRow();
+            int counter = 300;
+            float maxDrift = 0;
+            for (int f = 0; f < 60; f++)
+            {
+                // 200 max lines: every frame trims 5 lines from the top.
+                for (int i = 0; i < 5; i++) view.HandleLog(Message(counter++, mixedHeights), "", LogType.Log);
+                yield return null;
+                var row = RowOf(anchor);
+                Assert.IsNotNull(row, $"the line being read is still shown in frame {f}");
+                maxDrift = Mathf.Max(maxDrift, Mathf.Abs(row.worldBound.yMin - OutputScroll.contentViewport.worldBound.yMin - top));
+            }
+            TestContext.WriteLine($"max drift {maxDrift:0.0} px");
+            Assert.Less(maxDrift, 1f, "the line being read does not move");
+            Assert.AreEqual(200, view.LineCount, "the buffer itself is still capped");
+            Assert.IsFalse(view.IsFollowingOutput);
+            Assert.AreEqual(300, view.UnseenLineCount);
+            Assert.IsTrue(view.NewLinesPill.ClassListContains("new-lines-pill--visible"));
+            StringAssert.Contains("300 new", view.NewLinesPill.text);
+        }
+
+        [UnityTest]
+        public IEnumerator Output_ScrollingUpWhileLinesStream_StaysUp()
+        {
+            yield return OpenWithLines(300, mixedHeights: true);
+            int counter = 300;
+            for (int f = 0; f < 20; f++)
+            {
+                for (int i = 0; i < 10; i++) view.HandleLog(Message(counter++, true), "", LogType.Log);
+                if (f == 10) Wheel(200); // the same frame new lines arrive
+                yield return null;
+            }
+            Assert.IsFalse(view.IsFollowingOutput, "scrolling up while lines stream in detaches");
+
+            var (anchor, top) = TopVisibleRow();
+            for (int f = 0; f < 20; f++)
+            {
+                for (int i = 0; i < 10; i++) view.HandleLog(Message(counter++, true), "", LogType.Log);
+                yield return null;
+                var row = RowOf(anchor);
+                Assert.IsNotNull(row, $"the line being read is still shown in frame {f}");
+                Assert.AreEqual(top, row.worldBound.yMin - OutputScroll.contentViewport.worldBound.yMin, 1f, $"no drift in frame {f}");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Output_PillClick_ScrollsToNewestAndFollowsAgain()
+        {
+            yield return OpenWithLines(300);
+            yield return ScrollUp(400);
+            for (int i = 0; i < 5; i++) view.HandleLog("after scroll " + i, "", LogType.Log);
+            yield return null;
+            Assert.IsTrue(view.NewLinesPill.ClassListContains("new-lines-pill--visible"));
+
+            using (var submit = NavigationSubmitEvent.GetPooled())
+            {
+                submit.target = view.NewLinesPill;
+                view.NewLinesPill.SendEvent(submit);
+            }
+            for (int f = 0; f < 3; f++) yield return null;
+
+            Assert.IsTrue(view.IsFollowingOutput);
+            Assert.AreEqual(0, view.UnseenLineCount);
+            Assert.IsFalse(view.NewLinesPill.ClassListContains("new-lines-pill--visible"));
+            Assert.IsTrue(NewestIsVisible());
+
+            // Scrolling up right afterwards is not pulled back to the bottom.
+            yield return ScrollUp(200);
+            for (int f = 0; f < 3; f++) yield return null;
+            Assert.IsFalse(view.IsFollowingOutput);
+            Assert.Less(OutputScroll.scrollOffset.y, OutputScroll.verticalScroller.highValue - 100f);
+        }
+
+        [UnityTest]
+        public IEnumerator Output_ScrollingBackToTheBottom_FollowsAgain()
+        {
+            yield return OpenWithLines(300);
+            yield return ScrollUp(400);
+            Assert.IsFalse(view.IsFollowingOutput);
+
+            Wheel(-10_000);
+            yield return null;
+            Assert.IsTrue(view.IsFollowingOutput);
+
+            view.HandleLog("arrives at the bottom", "", LogType.Log);
+            for (int f = 0; f < 3; f++) yield return null;
+            Assert.IsTrue(NewestIsVisible());
+        }
+
+        [UnityTest]
+        public IEnumerator Output_Submit_FollowsAgain()
+        {
+            yield return OpenWithLines(300);
+            yield return ScrollUp(400);
+            Assert.IsFalse(view.IsFollowingOutput);
+
+            view.Submit("echo shown");
+            for (int f = 0; f < 3; f++) yield return null;
+            Assert.IsTrue(view.IsFollowingOutput);
+            Assert.IsNotNull(RowOf(view.Entries.Last()),
+                $"newest row rendered; offset {OutputScroll.scrollOffset.y:0.0} of {OutputScroll.verticalScroller.highValue:0.0}, rows " +
+                string.Join(", ", RenderedRows.OrderBy(r => r.worldBound.yMin).Select(r => $"{r.text}@{r.worldBound.yMin:0}")));
+            Assert.AreEqual("shown", RowOf(view.Entries.Last()).text);
+            Assert.IsTrue(NewestIsVisible());
+        }
+
+        #endregion
+
         private void SendKey(KeyCode key)
         {
             using (var ev = KeyDownEvent.GetPooled('\0', key, EventModifiers.None))
