@@ -17,6 +17,10 @@ All notable changes to this package are documented here. The format follows
   where it is, even while `maxLines` trims old lines, and a "↓ N new" button shows what arrived
   since. Clicking it, scrolling back to the bottom or submitting a command follows again
   ([#2](https://github.com/MaximBecht/DevConsole/issues/2)).
+- Slim scroll bars for the output and the suggestions: a 6 px rounded thumb without arrow buttons
+  on a transparent track. It is dim while idle and brightens on hover and while you scroll. The bar
+  keeps its own gutter, so lines wrap before it and never run under it
+  ([#3](https://github.com/MaximBecht/DevConsole/issues/3)).
 
 ### Fixed
 - Logs written earlier in the same frame no longer appear between a command's `> echo` line and its result.

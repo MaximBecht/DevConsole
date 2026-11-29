@@ -49,6 +49,8 @@ namespace MaximBecht.DevConsole
         private ScrollView outputScrollView;
         private Button newLinesPill;
         private ListView suggestionListView;
+        private SlimScroller outputScroller;
+        private SlimScroller suggestionScroller;
         private TooltipController tooltipController;
 
         private readonly List<string> suggestionList = new List<string>();
@@ -113,6 +115,8 @@ namespace MaximBecht.DevConsole
         internal VisualElement RootElement => rootVisualElement;
         internal ListView OutputListView => outputListView;
         internal Button NewLinesPill => newLinesPill;
+        internal ListView SuggestionListView => suggestionListView;
+        internal SlimScroller OutputScroller => outputScroller;
 
         /// <summary>True while the output follows new lines; false once the user scrolled up.</summary>
         internal bool IsFollowingOutput => followOutput;
@@ -216,6 +220,10 @@ namespace MaximBecht.DevConsole
                 inputField.UnregisterValueChangedCallback(OnInputChanged);
             }
             if (outputScrollView != null) UnregisterOutputScrollCallbacks();
+            outputScroller?.Detach();
+            suggestionScroller?.Detach();
+            outputScroller = null;
+            suggestionScroller = null;
             if (newLinesPill != null) newLinesPill.clicked -= FollowOutput;
             rootVisualElement = null;
             inputField = null;
@@ -702,6 +710,7 @@ namespace MaximBecht.DevConsole
             outputScrollView.scrollDecelerationRate = 0.135f;
             outputScrollView.elasticity = 0.1f;
             RegisterOutputScrollCallbacks();
+            outputScroller = SlimScroller.Attach(outputScrollView);
 
             adjustingScroll = true;
             outputListView.Rebuild();
@@ -751,6 +760,7 @@ namespace MaximBecht.DevConsole
             suggestionListView.focusable = false;
             // Suppress the default "List is empty" label.
             suggestionListView.makeNoneElement = () => null;
+            suggestionScroller = SlimScroller.Attach(suggestionListView.Q<ScrollView>());
             suggestionListView.Rebuild();
         }
 
