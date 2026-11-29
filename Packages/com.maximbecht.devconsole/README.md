@@ -88,7 +88,7 @@ and numbers always use `.` as the decimal separator, whatever the OS locale.
 Supported types: numbers, `bool` (`true/false/1/0/on/off`), `string`, enums, `Vector2/3/4`, and
 `Color` (`#ff8800`, `red`, `1,0.5,0`).
 
-Built-in commands: `help [command]`, `find <text>`, `clear`, `echo <text>`, `exec <file>`, `save [file]`, `history`.
+Built-in commands: `help [command]`, `find <text>`, `clear`, `collapse [on|off]`, `echo <text>`, `exec <file>`, `save [file]`, `history`.
 
 ## Reading the output
 
@@ -105,6 +105,14 @@ The trace entries appear only when the line has one. Showing a trace does not mo
 reading: at the bottom the output stays at the bottom, scrolled up the line stays where it is.
 In builds, what a trace holds depends on *Player Settings → Stack Trace*; with `None` there is
 none. WebGL builds copy through the browser's clipboard.
+
+A message that arrives again right after itself, with the same type, text and stack trace, does
+not take another line: its line gets a count such as `×128` instead. An exception thrown in
+`Update` every frame is then one line and no longer pushes everything else out of `maxLines`. Only
+consecutive messages collapse, so the output still shows what happened in order, and the same
+message logged from two places stays two lines. Copying such a line takes the message once, with
+`(repeated 128×)` after it. Turn it off with **Collapse Repeats** on the `DevConsoleView`,
+`DevConsoleView.Instance.CollapseRepeats = false`, or the `collapse off` command.
 
 ## Command scripts
 
