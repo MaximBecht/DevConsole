@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
@@ -337,29 +338,44 @@ namespace MaximBecht.DevConsole.Tests
             Assert.AreEqual(expected, CommandRegistry.ReplaceCommandWord(input, name));
         }
 
+        private void AddCommands(params string[] names)
+        {
+            foreach (var name in names) registry.Add(MethodCommand.FromDelegate(name, new Action(() => { })));
+        }
+
         [Test]
-        public void Complete_UniqueMatch_AddsSpace()
+        public void Suggest_RanksExactThenPrefixThenContains_AlphabeticalWithin()
+        {
+            AddCommands("timescale", "set_time", "time", "realtime", "timer");
+            CollectionAssert.AreEqual(
+                new[] { "time", "timer", "timescale", "realtime", "set_time" },
+                registry.Suggest("TIME").Select(s => s.Name).ToArray());
+        }
+
+        [Test]
+        public void Complete_TakesTheBestMatch_AndAddsSpace()
         {
             Assert.AreEqual("health ", registry.Complete("hea"));
+            Assert.AreEqual("health ", registry.Complete("ealth"), "a name that only contains the word");
+            AddCommands("spawn_enemy", "spawn_item");
+            Assert.AreEqual("spawn ", registry.Complete("spawn"), "the exact match first");
+            Assert.AreEqual("spawn ", registry.Complete("spa"), "then alphabetical");
         }
 
         [Test]
-        public void Complete_SeveralMatches_CompletesCommonPrefix()
+        public void Complete_ReplacesOnlyTheCommandWord()
         {
-            registry.Add(MethodCommand.FromDelegate("spawn_enemy", new Action(() => { })));
-            registry.Add(MethodCommand.FromDelegate("spawn_item", new Action(() => { })));
-            Assert.AreEqual("spawn", registry.Complete("spa"));     // spawn, spawn_enemy, spawn_item
-            Assert.AreEqual("spawn_enemy ", registry.Complete("spawn_e"));
-            Assert.IsNull(registry.Complete("spawn_"));             // nothing longer in common
-            Assert.IsNull(registry.Complete("sp"));                 // speed vs spawn*
+            Assert.AreEqual("health 50", registry.Complete("heal 50"));
+            Assert.AreEqual("health 50 <Player 1>", registry.Complete("  hea 50 <Player 1>"));
         }
 
         [Test]
-        public void Complete_NothingToAdd_ReturnsNull()
+        public void Complete_NoMatch_ReturnsNull()
         {
             Assert.IsNull(registry.Complete("xyz"));
-            Assert.IsNull(registry.Complete("health 5"));
+            Assert.IsNull(registry.Complete("xyz 5"));
             Assert.IsNull(registry.Complete(""));
+            Assert.IsNull(registry.Complete(null));
         }
 
         [Test]

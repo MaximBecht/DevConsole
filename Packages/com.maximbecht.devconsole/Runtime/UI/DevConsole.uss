@@ -180,6 +180,15 @@
     background-color: #333;
 }
 
+/* The suggestion Tab accepts (DevConsoleView moves it with Tab / Shift+Tab). */
+.suggestion.suggestion--highlighted {
+    background-color: rgb(45, 68, 105);
+}
+
+.suggestion.suggestion--highlighted:hover {
+    background-color: rgb(55, 82, 125);
+}
+
 /* DevConsoleView sets the height to its rows (ten at most). It shrinks to the space left under
    the console and scrolls; it does not grow, so it never covers the game below its last row. */
 .suggestionListView {

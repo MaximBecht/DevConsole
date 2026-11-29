@@ -341,7 +341,8 @@ namespace MaximBecht.DevConsole
 
         /// <summary>
         /// The commands whose name contains the command word of <paramref name="input"/>, each with its
-        /// <see cref="Describe"/> line. Empty when nothing is typed.
+        /// <see cref="Describe"/> line. An exact match comes first, then names that start with the word,
+        /// then names that only contain it; alphabetical within each group. Empty when nothing is typed.
         /// </summary>
         public List<CommandSuggestion> Suggest(string input)
         {
@@ -349,7 +350,11 @@ namespace MaximBecht.DevConsole
             string term = CommandWord(input);
             if (term == null) return result;
 
-            foreach (var name in Names.Where(n => n.Contains(term, StringComparison.OrdinalIgnoreCase)))
+            var matches = Names // alphabetical; OrderBy is stable, so each group stays that way
+                .Where(n => n.Contains(term, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(n => string.Equals(n, term, StringComparison.OrdinalIgnoreCase) ? 0
+                    : n.StartsWith(term, StringComparison.OrdinalIgnoreCase) ? 1 : 2);
+            foreach (var name in matches)
             {
                 string line = Describe(name);
                 if (line != null) result.Add(new CommandSuggestion(name, line));
@@ -400,27 +405,13 @@ namespace MaximBecht.DevConsole
         }
 
         /// <summary>
-        /// Tab completion for the command word. Returns the completed input (unique match gets a trailing
-        /// space, several matches complete to their common prefix) or null when nothing can be added.
+        /// <paramref name="input"/> with its command word replaced by the best <see cref="Suggest"/> match
+        /// (see <see cref="ReplaceCommandWord"/>), or null when no command matches.
         /// </summary>
         public string Complete(string input)
         {
-            if (input == null) return null;
-            string prefix = input.TrimStart();
-            if (prefix.Length == 0 || prefix.Any(char.IsWhiteSpace)) return null;
-
-            var matches = Names.Where(n => n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (matches.Count == 0) return null;
-            if (matches.Count == 1) return matches[0] + " ";
-
-            string common = matches[0];
-            foreach (var match in matches.Skip(1))
-            {
-                int i = 0;
-                while (i < common.Length && i < match.Length && char.ToLowerInvariant(common[i]) == char.ToLowerInvariant(match[i])) i++;
-                common = common.Substring(0, i);
-            }
-            return common.Length > prefix.Length ? common : null;
+            var suggestions = Suggest(input);
+            return suggestions.Count == 0 ? null : ReplaceCommandWord(input, suggestions[0].Name);
         }
 
         private static string CommandWord(string input)
