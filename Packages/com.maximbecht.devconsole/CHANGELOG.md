@@ -4,6 +4,22 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the package uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- The output is a virtualized list over a fixed-size message buffer: only visible rows are built,
+  and the view is refreshed at most once per frame. A burst of 10,000 logs now takes about 1 ms
+  instead of about 140 ms, and steady log spam no longer slows the game down
+  ([#1](https://github.com/MaximBecht/DevConsole/issues/1)).
+- Lines logged while the console is closed are stored and only drawn when it opens.
+- Messages longer than 10,000 characters are shortened on screen; the full message is kept.
+
+### Fixed
+- Logs written earlier in the same frame no longer appear between a command's `> echo` line and its result.
+
+### Added
+- PlayMode stress tests (category `Stress`) that write their timings to `Logs/DevConsoleStress.txt`.
+
 ## [0.1.0] - 2026-11-28
 
 First release as a UPM package (Unity 6000.6+, verified on 6000.6.11f1).
