@@ -33,7 +33,17 @@ namespace MaximBecht.DevConsole.Tests
 
         // Rows the list view has actually built and laid out (only the visible part of the output).
         private Label[] RenderedRows => view.OutputListView.Query<Label>(className: "console-line").ToList()
-            .Where(l => l.resolvedStyle.display == DisplayStyle.Flex && l.userData != null).ToArray();
+            .Where(l => l.userData != null && IsDisplayed(l)).ToArray();
+
+        // The list hides pooled rows it does not use; the label inside keeps its own display.
+        private bool IsDisplayed(VisualElement element)
+        {
+            for (var e = element; e != null && e != view.OutputListView; e = e.parent)
+            {
+                if (e.resolvedStyle.display != DisplayStyle.Flex) return false;
+            }
+            return true;
+        }
 
         [UnitySetUp]
         public IEnumerator SetUp()
@@ -480,7 +490,7 @@ namespace MaximBecht.DevConsole.Tests
             Assert.IsNotEmpty(RenderedRows);
             foreach (var row in RenderedRows)
             {
-                Assert.LessOrEqual(row.worldBound.xMax, barLeft, $"'{row.text.Substring(0, 10)}' ends before the bar");
+                Assert.LessOrEqual(row.worldBound.xMax, barLeft, $"'{row.text.Substring(0, Mathf.Min(10, row.text.Length))}' ends before the bar");
             }
             Assert.Greater(RowOf(view.Entries.Last()).worldBound.height, 40f, "the long line wraps");
         }
@@ -729,6 +739,226 @@ namespace MaximBecht.DevConsole.Tests
             SendKey(KeyCode.Tab); // back to the first one
             for (int f = 0; f < 3; f++) yield return null;
             Assert.AreEqual(0f, SuggestionScroll.scrollOffset.y, 0.5f);
+        }
+
+        #endregion
+
+        #region Line menu and stack traces
+
+        // As Debug.Log reports it in the Editor; the file exists, so the menu offers "Open source".
+        private const string Trace =
+            "UnityEngine.Debug:Log (object)\n" +
+            "MaximBecht.DevConsole.Tests.PlayModeHealth:Heal (int) (at Packages/com.maximbecht.devconsole/Runtime/UI/ConsoleEntry.cs:12)\n" +
+            "System.Reflection.MethodBase:Invoke (object,object[])\n";
+
+        private ConsoleEntry AddTraced(string message, LogType type = LogType.Log)
+        {
+            view.HandleLog(message, Trace, type);
+            view.DrainPendingLogs();
+            return view.Entries.Last();
+        }
+
+        private DevConsoleView.OutputRow OutputRowOf(ConsoleEntry entry) => view.OutputListView.Query<DevConsoleView.OutputRow>().ToList()
+            .FirstOrDefault(r => r.Entry == entry && IsDisplayed(r));
+
+        private string[] MenuNames(ConsoleEntry entry) => view.GetEntryMenuItems(entry).Select(i => i.Name).ToArray();
+
+        private void RightClick(VisualElement element)
+        {
+            var ev = new Event { type = EventType.MouseDown, mousePosition = element.worldBound.center, button = 1, clickCount = 1 };
+            using (var down = PointerDownEvent.GetPooled(ev)) view.RootElement.SendEvent(down);
+        }
+
+        private static bool IsShown(VisualElement element) => element.resolvedStyle.display == DisplayStyle.Flex;
+
+        [Test]
+        public void Menu_LineWithoutStackTrace_OnlyCopiesTheMessage()
+        {
+            view.Submit("echo plain");
+            CollectionAssert.AreEqual(new[] { DevConsoleView.CopyMessageItem }, MenuNames(view.Entries.Last()), "result line");
+            CollectionAssert.AreEqual(new[] { DevConsoleView.CopyMessageItem }, MenuNames(view.Entries[view.Entries.Count - 2]), "echo line");
+        }
+
+        [Test]
+        public void Menu_LineWithStackTrace_OffersTraceEntries_AndOpenSource()
+        {
+            var entry = AddTraced("traced");
+            CollectionAssert.AreEqual(new[]
+            {
+                DevConsoleView.CopyMessageItem, DevConsoleView.CopyWithStackTraceItem, null,
+                DevConsoleView.ShowStackTraceItem, DevConsoleView.OpenSourceItem + " (ConsoleEntry.cs:12)",
+            }, MenuNames(entry));
+
+            view.SetStackTraceExpanded(entry, true);
+            Assert.AreEqual(DevConsoleView.HideStackTraceItem, MenuNames(entry)[3], "the entry turns into Hide");
+        }
+
+        [Test]
+        public void Menu_Copy_TakesTheWholeMessage_WithOrWithoutTheTrace()
+        {
+            string saved = GUIUtility.systemCopyBuffer;
+            try
+            {
+                view.OpenConsole();
+                var entry = AddTraced("first line\nsecond line", LogType.Error);
+                var items = view.GetEntryMenuItems(entry);
+
+                items[0].Action();
+                Assert.AreEqual("first line\nsecond line", GUIUtility.systemCopyBuffer);
+                items[1].Action();
+                Assert.AreEqual("first line\nsecond line\n" + Trace.TrimEnd(), GUIUtility.systemCopyBuffer);
+                Assert.IsTrue(view.RootElement.Q<Label>(className: "copied-toast").ClassListContains("copied-toast--visible"), "\"Copied\" shows");
+            }
+            finally
+            {
+                GUIUtility.systemCopyBuffer = saved;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Menu_RightClick_Opens_AndClosingTheConsoleTakesItAway()
+        {
+            view.OpenConsole();
+            var entry = AddTraced("right-click me");
+            for (int f = 0; f < 3; f++) yield return null;
+
+            RightClick(OutputRowOf(entry).Message);
+            yield return null;
+            Assert.IsTrue(view.IsEntryMenuOpen);
+            var menu = view.RootElement.panel.visualTree.Q(className: "console-menu");
+            Assert.IsNotNull(menu, "the menu is in the panel, styled as the console's");
+            Assert.AreEqual(4, menu.Query(className: "unity-base-dropdown__item").ToList().Count);
+
+            view.CloseConsole();
+            Assert.IsFalse(view.IsEntryMenuOpen);
+            Assert.IsNull(view.RootElement.panel.visualTree.Q(className: "unity-base-dropdown"));
+        }
+
+        [UnityTest]
+        public IEnumerator StackTrace_ShowsUnderItsLine_AndAClickOnItHidesIt()
+        {
+            view.OpenConsole();
+            var entry = AddTraced("expand me");
+            for (int f = 0; f < 3; f++) yield return null;
+            var row = OutputRowOf(entry);
+            float collapsedHeight = row.layout.height;
+            Assert.IsFalse(IsShown(row.Trace));
+
+            view.GetEntryMenuItems(entry).First(i => i.Name == DevConsoleView.ShowStackTraceItem).Action();
+            for (int f = 0; f < 3; f++) yield return null;
+            row = OutputRowOf(entry);
+            Assert.IsTrue(entry.StackTraceExpanded);
+            Assert.IsTrue(IsShown(row.Trace));
+            Assert.AreEqual(Trace.TrimEnd(), row.Trace.text);
+            Assert.Greater(row.layout.height, collapsedHeight + 30, "the row grew to show it");
+            Assert.Greater(row.Trace.worldBound.yMin, row.Message.worldBound.yMin, "under the line");
+
+            Click(row.Trace);
+            for (int f = 0; f < 3; f++) yield return null;
+            Assert.IsFalse(entry.StackTraceExpanded);
+            Assert.IsFalse(IsShown(OutputRowOf(entry).Trace));
+        }
+
+        [UnityTest]
+        public IEnumerator StackTrace_Marker_OnlyOnLinesWithATrace_ClickToggles()
+        {
+            view.OpenConsole();
+            view.Submit("echo no trace");
+            var entry = AddTraced("with trace");
+            for (int f = 0; f < 3; f++) yield return null;
+
+            Assert.AreEqual(Visibility.Hidden, OutputRowOf(view.Entries[view.Entries.Count - 2]).Marker.resolvedStyle.visibility);
+            var marker = OutputRowOf(entry).Marker;
+            Assert.AreEqual(Visibility.Visible, marker.resolvedStyle.visibility);
+
+            Click(marker);
+            for (int f = 0; f < 3; f++) yield return null;
+            Assert.IsTrue(entry.StackTraceExpanded);
+            Assert.IsTrue(OutputRowOf(entry).Marker.ClassListContains("console-marker--expanded"));
+
+            Click(OutputRowOf(entry).Marker);
+            for (int f = 0; f < 3; f++) yield return null;
+            Assert.IsFalse(entry.StackTraceExpanded);
+        }
+
+        [UnityTest]
+        public IEnumerator StackTrace_ExpandedAtTheBottom_StaysAttached()
+        {
+            yield return OpenWithLines(100);
+            var entry = AddTraced("last line");
+            for (int f = 0; f < 3; f++) yield return null;
+
+            view.SetStackTraceExpanded(entry, true);
+            for (int f = 0; f < 5; f++) yield return null;
+            Assert.IsTrue(view.IsFollowingOutput);
+            var scroller = OutputScroll.verticalScroller;
+            Assert.GreaterOrEqual(scroller.value, scroller.highValue - DevConsoleView.AttachThreshold, "still at the bottom");
+            Assert.LessOrEqual(OutputRowOf(entry).worldBound.yMax, OutputScroll.contentViewport.worldBound.yMax + 1f, "the trace is in view");
+        }
+
+        [UnityTest]
+        public IEnumerator StackTrace_ExpandedWhileScrolledUp_KeepsTheLineInPlace()
+        {
+            view.MaxLines = 200;
+            view.OpenConsole();
+            for (int i = 0; i < 150; i++) view.HandleLog("traced " + i, Trace, LogType.Log);
+            for (int f = 0; f < 5; f++) yield return null;
+            yield return ScrollUp(600);
+            Assert.IsFalse(view.IsFollowingOutput);
+
+            var viewport = OutputScroll.contentViewport.worldBound;
+            var row = view.OutputListView.Query<DevConsoleView.OutputRow>().ToList()
+                .Where(r => r.Entry != null && IsDisplayed(r) && r.worldBound.yMin > viewport.yMin + 40 && r.worldBound.yMax < viewport.yMax - 40)
+                .OrderBy(r => r.worldBound.yMin).First();
+            var entry = row.Entry;
+            float top = row.worldBound.yMin;
+
+            Click(row.Marker);
+            for (int f = 0; f < 5; f++) yield return null;
+            Assert.IsTrue(entry.StackTraceExpanded);
+            Assert.AreEqual(top, OutputRowOf(entry).worldBound.yMin, 1f, "expanding does not move the line");
+
+            Click(OutputRowOf(entry).Marker);
+            for (int f = 0; f < 5; f++) yield return null;
+            Assert.AreEqual(top, OutputRowOf(entry).worldBound.yMin, 1f, "nor does collapsing it");
+            Assert.IsFalse(view.IsFollowingOutput, "still scrolled up");
+        }
+
+        [UnityTest]
+        public IEnumerator StackTrace_ExpandedState_BelongsToTheEntry_NotTheRow()
+        {
+            view.MaxLines = 200;
+            view.OpenConsole();
+            var entry = AddTraced("expanded, then scrolled away");
+            view.SetStackTraceExpanded(entry, true);
+            for (int i = 0; i < 150; i++) view.HandleLog("filler " + i, Trace, LogType.Log);
+            for (int f = 0; f < 5; f++) yield return null;
+            Assert.IsNull(OutputRowOf(entry), "scrolled out of view; its row shows another line");
+            Assert.IsFalse(view.OutputListView.Query<DevConsoleView.OutputRow>().ToList().Any(r => r.Entry != entry && IsDisplayed(r) && IsShown(r.Trace)),
+                "recycled rows do not inherit the expanded trace");
+
+            view.OutputListView.ScrollToItem(view.Entries.ToList().IndexOf(entry));
+            for (int f = 0; f < 5; f++) yield return null;
+            Assert.IsTrue(IsShown(OutputRowOf(entry).Trace), "shown again when it comes back");
+        }
+
+        [UnityTest]
+        public IEnumerator Tooltip_ShowsTheCallingFrame_NotTheWholeTrace()
+        {
+            view.OpenConsole();
+            var entry = AddTraced("hover me");
+            for (int f = 0; f < 3; f++) yield return null;
+            var message = OutputRowOf(entry).Message;
+            // Moving the pointer onto the line makes the panel send it PointerEnter.
+            using (var move = PointerMoveEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = message.worldBound.center }))
+                view.RootElement.SendEvent(move);
+            yield return null;
+            var tooltip = view.GetComponent<TooltipController>();
+            Assert.IsTrue(tooltip.IsVisible);
+            Assert.AreEqual("ConsoleEntry.cs:12 PlayModeHealth.Heal", tooltip.Text);
+
+            RightClick(message);
+            Assert.IsFalse(tooltip.IsVisible, "the menu hides it");
         }
 
         #endregion

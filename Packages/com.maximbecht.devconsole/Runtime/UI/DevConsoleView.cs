@@ -232,6 +232,8 @@ namespace MaximBecht.DevConsole
                 inputField.UnregisterCallback<NavigationMoveEvent>(OnNavigationMove, TrickleDown.TrickleDown);
                 inputField.UnregisterValueChangedCallback(OnInputChanged);
             }
+            CloseEntryMenu();
+            hideToast = null;
             if (outputScrollView != null) UnregisterOutputScrollCallbacks();
             outputScroller?.Detach();
             suggestionScroller?.Detach();
@@ -284,6 +286,7 @@ namespace MaximBecht.DevConsole
         public void CloseConsole()
         {
             if (!isOpen) return;
+            CloseEntryMenu();
             if (rootVisualElement != null) rootVisualElement.style.display = DisplayStyle.None;
             isOpen = false;
             inputField?.Blur();
@@ -478,11 +481,14 @@ namespace MaximBecht.DevConsole
         // Clicking the list takes the focus from the field; it has to be set again, after the click.
         private void FocusInput()
         {
-            inputField.schedule.Execute(() =>
+            // The field itself, not the member: the UI may be unbound before this runs.
+            var field = inputField;
+            field.schedule.Execute(() =>
             {
-                inputField.Focus();
-                int end = inputField.value.Length;
-                inputField.SelectRange(end, end);
+                if (field.panel == null) return;
+                field.Focus();
+                int end = field.value.Length;
+                field.SelectRange(end, end);
             });
         }
 
@@ -786,28 +792,264 @@ namespace MaximBecht.DevConsole
             UpdateNewLinesPill();
         }
 
+        /// <summary>
+        /// One output line: a marker (a small chevron on lines with a stack trace), the message, and
+        /// under it the stack trace while it is expanded. Rows are recycled; Entry is the one shown.
+        /// </summary>
+        internal sealed class OutputRow : VisualElement
+        {
+            public readonly VisualElement Marker = new VisualElement();
+            public readonly Label Message = new Label();
+            public readonly Label Trace = new Label();
+            public ConsoleEntry Entry;
+
+            public OutputRow()
+            {
+                AddToClassList("console-row");
+                var line = new VisualElement();
+                line.AddToClassList("console-row__line");
+                Marker.AddToClassList("console-marker");
+                var chevron = new VisualElement { pickingMode = PickingMode.Ignore };
+                chevron.AddToClassList("console-marker__chevron");
+                Marker.Add(chevron);
+                Message.AddToClassList("console-line");
+                Trace.AddToClassList("console-trace");
+                // Traces are full of "<Start>b__0" and "<filename unknown>", which are not tags.
+                Trace.enableRichText = false;
+                line.Add(Marker);
+                line.Add(Message);
+                Add(line);
+                Add(Trace);
+            }
+        }
+
         private VisualElement MakeOutputRow()
         {
-            var label = new Label();
-            label.AddToClassList("console-line");
-            // Rows are recycled, so the tooltip reads whatever entry the row shows when hovered.
-            tooltipController?.AddTooltip(label, () => (label.userData as ConsoleEntry)?.StackTrace);
-            return label;
+            var row = new OutputRow();
+            // Rows are recycled, so these read whatever entry the row shows when they fire.
+            tooltipController?.AddTooltip(row.Message, () => row.Entry?.CallingFrame?.ShortText);
+            row.RegisterCallback<PointerDownEvent>(evt =>
+            {
+                if (evt.button != 1 || row.Entry == null) return;
+                OpenEntryMenu(row.Entry, row, evt.position);
+                evt.StopPropagation();
+            });
+            row.Marker.RegisterCallback<ClickEvent>(evt =>
+            {
+                if (evt.button != 0 || row.Entry == null || !row.Entry.HasStackTrace) return;
+                SetStackTraceExpanded(row.Entry, !row.Entry.StackTraceExpanded);
+                evt.StopPropagation();
+            });
+            row.Trace.RegisterCallback<ClickEvent>(evt =>
+            {
+                if (evt.button != 0 || row.Entry == null) return;
+                SetStackTraceExpanded(row.Entry, false);
+                evt.StopPropagation();
+            });
+            return row;
         }
 
         private void BindOutputRow(VisualElement element, int index)
         {
-            var label = (Label)element;
+            var row = (OutputRow)element;
             var entry = (ConsoleEntry)outputListView.itemsSource[index];
+            var label = row.Message;
+            row.Entry = entry;
             label.userData = entry;
-            label.text = entry.Message.Length <= MaxDisplayChars
-                ? entry.Message
-                : entry.Message.Substring(0, MaxDisplayChars) + $" … [{entry.Message.Length - MaxDisplayChars:N0} more characters]";
+            label.text = Shorten(entry.Message);
             label.EnableInClassList("console-input", entry.IsInput);
             label.EnableInClassList("console-error", entry.IsError);
             label.EnableInClassList("console-warning", entry.IsWarning);
             label.EnableInClassList("console-info", !entry.IsError && !entry.IsWarning);
+
+            bool expanded = entry.HasStackTrace && entry.StackTraceExpanded;
+            row.Marker.EnableInClassList("console-marker--visible", entry.HasStackTrace);
+            row.Marker.EnableInClassList("console-marker--expanded", expanded);
+            row.Trace.EnableInClassList("console-trace--visible", expanded);
+            // Only build the trace's text while it shows: most rows never expand.
+            row.Trace.text = expanded ? Shorten(entry.StackTrace) : string.Empty;
         }
+
+        private static string Shorten(string text) => text.Length <= MaxDisplayChars
+            ? text
+            : text.Substring(0, MaxDisplayChars) + $" … [{text.Length - MaxDisplayChars:N0} more characters]";
+
+        #region Entry menu (right-click) and inline stack traces
+
+        /// <summary>One entry of a line's right-click menu; a null action is a separator.</summary>
+        internal readonly struct EntryMenuItem
+        {
+            public readonly string Name;
+            public readonly Action Action;
+
+            public EntryMenuItem(string name, Action action)
+            {
+                Name = name;
+                Action = action;
+            }
+
+            public bool IsSeparator => Action == null;
+        }
+
+        internal const string CopyMessageItem = "Copy message";
+        internal const string CopyWithStackTraceItem = "Copy message with stack trace";
+        internal const string ShowStackTraceItem = "Show stack trace";
+        internal const string HideStackTraceItem = "Hide stack trace";
+        internal const string OpenSourceItem = "Open source";
+
+        // How long "Copied" shows, in milliseconds.
+        internal const long CopiedToastDuration = 1200;
+
+        private GenericDropdownMenu openMenu;
+        private Vector2 menuPosition; // panel space; "Copied" shows there
+        private IVisualElementScheduledItem hideToast;
+
+        /// <summary>The menu entries for a line, in order. Copy always takes the whole message.</summary>
+        internal List<EntryMenuItem> GetEntryMenuItems(ConsoleEntry entry)
+        {
+            var items = new List<EntryMenuItem>
+            {
+                new EntryMenuItem(CopyMessageItem, () => CopyToClipboard(entry.Message)),
+            };
+            if (!entry.HasStackTrace) return items;
+
+            items.Add(new EntryMenuItem(CopyWithStackTraceItem, () => CopyToClipboard(entry.MessageWithStackTrace)));
+            items.Add(new EntryMenuItem(null, null));
+            items.Add(entry.StackTraceExpanded
+                ? new EntryMenuItem(HideStackTraceItem, () => SetStackTraceExpanded(entry, false))
+                : new EntryMenuItem(ShowStackTraceItem, () => SetStackTraceExpanded(entry, true)));
+#if UNITY_EDITOR
+            if (TryGetSourcePath(entry, out string path, out int line))
+            {
+                string name = $"{OpenSourceItem} ({System.IO.Path.GetFileName(path)}:{line})";
+                items.Add(new EntryMenuItem(name, () => UnityEditorInternal.InternalEditorUtility.OpenFileAtLineExternal(path, line)));
+            }
+#endif
+            return items;
+        }
+
+#if UNITY_EDITOR
+        // Trace paths are relative to the project ("Assets/...", "./Library/PackageCache/...") or absolute.
+        internal static bool TryGetSourcePath(ConsoleEntry entry, out string path, out int line)
+        {
+            path = null;
+            line = 0;
+            if (!(entry.SourceFrame is TraceFrame frame)) return false;
+            try
+            {
+                string full = System.IO.Path.GetFullPath(frame.File);
+                if (!System.IO.File.Exists(full)) return false;
+                path = full;
+                line = frame.Line;
+                return true;
+            }
+            catch (Exception)
+            {
+                return false; // not a valid path
+            }
+        }
+#endif
+
+        private void OpenEntryMenu(ConsoleEntry entry, VisualElement target, Vector2 panelPosition)
+        {
+            CloseEntryMenu();
+            tooltipController?.Hide();
+
+            var menu = new GenericDropdownMenu();
+            foreach (var item in GetEntryMenuItems(entry))
+            {
+                if (item.IsSeparator) menu.AddSeparator(string.Empty);
+                else menu.AddItem(item.Name, false, item.Action);
+            }
+            menu.onClose += () =>
+            {
+                // CloseEntryMenu (console closed or torn down) clears openMenu first: no refocus then.
+                if (openMenu != menu) return;
+                openMenu = null;
+                if (isOpen && inputField != null) FocusInput();
+            };
+            openMenu = menu;
+            menuPosition = panelPosition;
+            menu.DropDown(new Rect(panelPosition, Vector2.zero), target, DropdownMenuSizeMode.Content);
+            // The menu is added next to the console's tree, outside the element that carries
+            // DevConsole.uss, so it gets the console's style sheets and the class they style it by.
+            var top = MenuTop(menu);
+            if (top != null)
+            {
+                top.AddToClassList("console-menu");
+                for (var e = target; e != null && e != target.panel?.visualTree; e = e.parent)
+                {
+                    for (int i = 0; i < e.styleSheets.count; i++) top.styleSheets.Add(e.styleSheets[i]);
+                }
+            }
+        }
+
+        /// <summary>True while a line's right-click menu is open.</summary>
+        internal bool IsEntryMenuOpen => openMenu != null;
+
+        // The menu lives in the panel, not in the console, so closing the console has to take it away.
+        private void CloseEntryMenu()
+        {
+            if (openMenu == null) return;
+            var menu = openMenu;
+            openMenu = null;
+            MenuTop(menu)?.RemoveFromHierarchy();
+        }
+
+        // The menu's outermost element (.unity-base-dropdown), which covers the panel while it is open.
+        private static VisualElement MenuTop(GenericDropdownMenu menu)
+        {
+            VisualElement top = menu.contentContainer;
+            while (top != null && !top.ClassListContains("unity-base-dropdown")) top = top.parent;
+            return top;
+        }
+
+        internal void CopyToClipboard(string text)
+        {
+            ConsoleClipboard.Copy(text);
+            ShowCopiedToast();
+        }
+
+        private void ShowCopiedToast()
+        {
+            var toast = rootVisualElement?.Q<Label>(className: "copied-toast");
+            if (toast == null) return;
+            var area = toast.parent;
+            Vector2 local = area.WorldToLocal(menuPosition);
+            toast.style.left = Mathf.Clamp(local.x + 12, 0, Mathf.Max(0, area.layout.width - 80));
+            toast.style.top = Mathf.Clamp(local.y - 8, 0, Mathf.Max(0, area.layout.height - 28));
+            toast.AddToClassList("copied-toast--visible");
+            hideToast?.Pause();
+            hideToast = toast.schedule.Execute(() => toast.RemoveFromClassList("copied-toast--visible")).StartingIn(CopiedToastDuration);
+        }
+
+        /// <summary>Shows or hides the stack trace under its line.</summary>
+        internal void SetStackTraceExpanded(ConsoleEntry entry, bool expanded)
+        {
+            if (entry == null || !entry.HasStackTrace || entry.StackTraceExpanded == expanded) return;
+            entry.StackTraceExpanded = expanded;
+            if (outputListView == null) return;
+
+            int index = outputListView.itemsSource.IndexOf(entry);
+            if (index < 0) return;
+            // The row changes height; the list measures it again when it is rebound.
+            adjustingScroll = true;
+            outputListView.RefreshItem(index);
+            adjustingScroll = false;
+            // Attached at the bottom, it stays there. Scrolled up, the rows above keep their height,
+            // so the clicked line keeps its place.
+            if (followOutput)
+            {
+                outputDirty = true;
+                if (isOpen) ScheduleOutputRefresh();
+            }
+            else
+            {
+                HoldUserScroll(outputScrollView.verticalScroller.value);
+            }
+        }
+
+        #endregion
 
         private void InitSuggestionListView()
         {

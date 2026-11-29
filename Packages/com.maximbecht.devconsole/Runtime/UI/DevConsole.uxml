@@ -5,10 +5,11 @@
             <ui:VisualElement name="OutputArea" class="output-area">
                 <ui:ListView name="Output" virtualization-method="DynamicHeight" selection-type="None" focusable="false" class="output" />
                 <ui:Button name="NewLinesPill" focusable="false" class="new-lines-pill" />
+                <ui:Label name="CopiedToast" text="Copied" picking-mode="Ignore" class="copied-toast" />
             </ui:VisualElement>
             <ui:TextField name="Input" class="textField" />
         </ui:VisualElement>
         <ui:ListView name="SuggestionListView" class="suggestionListView" />
-        <ui:Label name="Tooltip" picking-mode="Ignore" class="tooltip" />
+        <ui:Label name="Tooltip" picking-mode="Ignore" enable-rich-text="false" class="tooltip" />
     </ui:VisualElement>
 </ui:UXML>

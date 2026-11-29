@@ -34,6 +34,9 @@ All notable changes to this package are documented here. The format follows
   `CommandRegistry.Complete` now returns the input completed with the best match
   ([#7](https://github.com/MaximBecht/DevConsole/issues/7)).
 
+- The tooltip of a line shows the frame that logged it, such as `PlayerStats.cs:42 PlayerStats.Update`,
+  instead of the whole stack trace ([#6](https://github.com/MaximBecht/DevConsole/issues/6)).
+
 ### Fixed
 - Tab completes every suggested command. It used to complete only names starting with the typed
   word while the list also showed names that merely contain it.
@@ -44,6 +47,16 @@ All notable changes to this package are documented here. The format follows
 - Logs written earlier in the same frame no longer appear between a command's `> echo` line and its result.
 
 ### Added
+- Right-click any output line for **Copy message**, **Copy message with stack trace**,
+  **Show / Hide stack trace** and, in the Editor, **Open source**, which opens the first frame from
+  your own code at its file and line. Copying always takes the whole message, also over several
+  lines; a short "Copied" confirms it. The menu works at runtime (`GenericDropdownMenu`), and
+  WebGL builds copy through the browser ([#6](https://github.com/MaximBecht/DevConsole/issues/6)).
+- A line's stack trace can be shown under it, indented, smaller and dimmer. Show it from the menu
+  or the small chevron left of the line, and click the trace to hide it. Whether it is shown
+  belongs to the message, so it survives scrolling. Showing or hiding it keeps the view attached
+  at the bottom, and while scrolled up the line stays where it is
+  ([#9](https://github.com/MaximBecht/DevConsole/issues/9)).
 - `CommandRegistry.Suggest` returns the matches as `CommandSuggestion`s, each with the command
   name next to its display text, and `CommandRegistry.ReplaceCommandWord` swaps the command word
   of an input line while keeping its arguments.
