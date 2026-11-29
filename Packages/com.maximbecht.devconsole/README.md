@@ -2,7 +2,8 @@
 
 In-game developer console for Unity 6.6+ (UI Toolkit). Expose fields, properties and methods as console
 commands with attributes or a code API, run command scripts at startup, and see `Debug.Log` output
-in-game, with the line that logged it and its stack trace a right-click away. Works with the Input System and the legacy Input Manager.
+in-game, with the line that logged it and its stack trace a right-click away. Works with the Input System and the legacy Input Manager. It only depends on
+UI Toolkit, so it works the same under the Built-in Render Pipeline, URP and HDRP.
 
 ## Install
 
@@ -161,7 +162,7 @@ example to pause player input.
 
 ## Development
 
-This repository is a Unity 6000.6 project that embeds the package under
+This repository is a Unity 6000.6 project (on URP) that embeds the package under
 `Packages/com.maximbecht.devconsole`. Tests are in `Tests/Editor` (EditMode) and `Tests/Runtime`
 (PlayMode) and run from the Test Runner window.
 
