@@ -47,6 +47,10 @@ All notable changes to this package are documented here. The format follows
 - Logs written earlier in the same frame no longer appear between a command's `> echo` line and its result.
 - Usage and error messages name an optional `bool?` (or other nullable) parameter by its type,
   `Boolean`, instead of ``Nullable`1``.
+- The hover tooltip, the "↓ N new" button and the "Copied" toast use Courier Prime like the rest of
+  the console instead of Unity's default font. The font is set once for the whole console (and
+  its right-click menu), so new elements get it too
+  ([#16](https://github.com/MaximBecht/DevConsole/issues/16)).
 
 ### Added
 - Right-click any output line for **Copy message**, **Copy message with stack trace**,

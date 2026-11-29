@@ -963,6 +963,48 @@ namespace MaximBecht.DevConsole.Tests
 
         #endregion
 
+        #region Font
+
+        private static string FontOf(TextElement text)
+        {
+            var definition = text.resolvedStyle.unityFontDefinition;
+            if (definition.fontAsset != null) return definition.fontAsset.name;
+            return definition.font != null ? definition.font.name : null;
+        }
+
+        [UnityTest]
+        public IEnumerator Font_EveryText_IsCourierPrime_IncludingTheMenu()
+        {
+            view.OpenConsole();
+            view.Submit("echo typed");
+            var entry = AddTraced("traced");
+            Log("repeated", times: 3);
+            view.InputField.value = "e";
+            for (int f = 0; f < 3; f++) yield return null;
+            RightClick(OutputRowOf(entry).Message);
+            yield return null;
+
+            var root = view.RootElement;
+            var menu = root.panel.visualTree.Q(className: "console-menu");
+            Assert.IsNotNull(menu);
+            var texts = root.Query<TextElement>().ToList().Concat(menu.Query<TextElement>().ToList()).ToList();
+            foreach (var text in texts)
+            {
+                StringAssert.StartsWith("CourierPrime-", FontOf(text), $"{text.GetType().Name} .{string.Join(".", text.GetClasses())}");
+            }
+
+            // The ones that did not get it before (#16), and the bold ones.
+            Assert.AreEqual("CourierPrime-Regular", FontOf(root.Q<Label>("Tooltip")));
+            Assert.AreEqual("CourierPrime-Regular", FontOf(view.NewLinesPill));
+            Assert.AreEqual("CourierPrime-Regular", FontOf(root.Q<Label>(className: "copied-toast")));
+            Assert.AreEqual("CourierPrime-Regular", FontOf(view.InputField.Q<TextElement>()));
+            Assert.AreEqual("CourierPrime-Regular", FontOf(menu.Q<Label>(className: "unity-base-dropdown__label")));
+            Assert.AreEqual("CourierPrime-Bold", FontOf(view.OutputListView.Query<Label>(className: "console-input").First()));
+            Assert.AreEqual("CourierPrime-Bold", FontOf(BadgeOf(view.Entries.Last())));
+        }
+
+        #endregion
+
         #region Collapsing repeats
 
         private int[] Counts => view.Entries.Select(e => e.Count).ToArray();
