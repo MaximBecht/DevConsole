@@ -3,7 +3,7 @@ using UnityEngine.UIElements;
 
 namespace MaximBecht.DevConsole
 {
-    /// <summary>Shows a floating tooltip (e.g. a log line's stack trace) while hovering an element.</summary>
+    /// <summary>Shows a floating tooltip (e.g. the frame that logged a line) while hovering an element.</summary>
     [RequireComponent(typeof(PanelRenderer))]
     public class TooltipController : MonoBehaviour
     {
@@ -44,6 +44,15 @@ namespace MaximBecht.DevConsole
             tooltip.style.left = evt.localPosition.x + 10;
             tooltip.style.top = evt.localPosition.y + 10;
         }
+
+        /// <summary>Hides the tooltip until the pointer enters an element again (e.g. when a menu opens).</summary>
+        public void Hide()
+        {
+            if (tooltip != null) tooltip.style.visibility = Visibility.Hidden;
+        }
+
+        internal bool IsVisible => tooltip != null && tooltip.style.visibility == Visibility.Visible;
+        internal string Text => tooltip?.text;
 
         public void AddTooltip(VisualElement hoverTarget, string tooltipText) => AddTooltip(hoverTarget, () => tooltipText);
 

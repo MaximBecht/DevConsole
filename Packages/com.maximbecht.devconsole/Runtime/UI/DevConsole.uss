@@ -133,11 +133,58 @@
     background-color: rgba(0,0,0,0);
 }
 
+/* An output row: the marker and the message side by side, the expanded stack trace under them. */
+.console-row {
+    flex-direction: column;
+}
+
+.console-row__line {
+    flex-direction: row;
+    align-items: flex-start;
+}
+
+/* Lines with a stack trace get a dim chevron in the left gutter: click it to show the trace. It
+   points down while the trace is shown. Drawn with borders, so it does not depend on the font. */
+.console-marker {
+    width: 14px;
+    min-width: 14px;
+    height: 20px;
+    align-items: center;
+    justify-content: center;
+    visibility: hidden;
+}
+
+.console-marker--visible {
+    visibility: visible;
+}
+
+.console-marker__chevron {
+    width: 7px;
+    height: 7px;
+    border-right-width: 2px;
+    border-bottom-width: 2px;
+    border-color: rgba(255, 255, 255, 0.4);
+    rotate: -45deg;
+    translate: -1px 0;
+}
+
+.console-marker:hover .console-marker__chevron {
+    border-color: rgba(255, 255, 255, 0.8);
+}
+
+.console-marker--expanded .console-marker__chevron {
+    rotate: 45deg;
+    translate: 0 -1px;
+}
+
 .console-line {
     font-size: 16px;
     white-space: normal;
     color: white;
-    margin: 0px 12px;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    margin: 0px 12px 0px 0px;
     -unity-font-style: normal;
     -unity-font-definition: url("../Fonts/CourierPrime/CourierPrime-Regular.ttf");
 }
@@ -155,6 +202,81 @@
 .console-error {
     color: #ff6b6b; /* red */
     -unity-font-style: normal; /*bold*/
+}
+
+/* The stack trace under its line (shown from the right-click menu or the marker; click it to hide). */
+.console-trace {
+    display: none;
+    margin: 1px 12px 4px 30px;
+    padding: 0;
+    font-size: 13px;
+    white-space: normal;
+    color: rgba(176, 196, 222, 0.55);
+    -unity-font-definition: url("../Fonts/CourierPrime/CourierPrime-Regular.ttf");
+}
+
+.console-trace--visible {
+    display: flex;
+}
+
+.console-trace:hover {
+    color: rgba(176, 196, 222, 0.75);
+}
+
+/* "Copied", next to where the menu was opened. */
+.copied-toast {
+    position: absolute;
+    padding: 3px 10px;
+    border-radius: 4px;
+    background-color: rgb(60, 90, 140);
+    color: white;
+    font-size: 13px;
+    opacity: 0;
+    transition-property: opacity;
+    transition-duration: 0.15s;
+}
+
+.copied-toast--visible {
+    opacity: 1;
+}
+
+/* A line's right-click menu (GenericDropdownMenu), dark like the console. */
+.console-menu .unity-base-dropdown__container-outer {
+    border-width: 1px;
+    border-radius: 4px;
+    border-color: rgb(70, 70, 70);
+    background-color: rgb(34, 34, 34);
+}
+
+.console-menu .unity-base-dropdown__container-inner {
+    background-color: rgb(34, 34, 34);
+    padding: 3px 0;
+}
+
+.console-menu .unity-base-dropdown__item {
+    background-color: rgba(0, 0, 0, 0);
+}
+
+.console-menu .unity-base-dropdown__item:hover {
+    background-color: rgb(45, 68, 105);
+}
+
+.console-menu .unity-base-dropdown__checkmark {
+    display: none;
+}
+
+.console-menu .unity-base-dropdown__label {
+    margin: 0;
+    padding: 4px 14px;
+    font-size: 14px;
+    color: rgb(225, 225, 225);
+    -unity-font-definition: url("../Fonts/CourierPrime/CourierPrime-Regular.ttf");
+}
+
+.console-menu .unity-base-dropdown__separator {
+    height: 1px;
+    margin: 3px 0;
+    background-color: rgb(70, 70, 70);
 }
 
 .tooltip {

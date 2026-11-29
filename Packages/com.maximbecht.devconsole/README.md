@@ -2,7 +2,7 @@
 
 In-game developer console for Unity 6.6+ (UI Toolkit). Expose fields, properties and methods as console
 commands with attributes or a code API, run command scripts at startup, and see `Debug.Log` output
-(with stack-trace tooltips) in-game. Works with the Input System and the legacy Input Manager.
+in-game, with the line that logged it and its stack trace a right-click away. Works with the Input System and the legacy Input Manager.
 
 ## Install
 
@@ -89,6 +89,22 @@ Supported types: numbers, `bool` (`true/false/1/0/on/off`), `string`, enums, `Ve
 `Color` (`#ff8800`, `red`, `1,0.5,0`).
 
 Built-in commands: `help [command]`, `find <text>`, `clear`, `echo <text>`, `exec <file>`, `save [file]`, `history`.
+
+## Reading the output
+
+Hovering a line shows where it was logged, such as `PlayerStats.cs:42 PlayerStats.Update`.
+**Right-click** any line (logs, the `> command` echo and results) for:
+
+- **Copy message**: always the whole message, also when it has several lines.
+- **Copy message with stack trace**: the message with its full trace under it.
+- **Show / Hide stack trace**: shows the trace under the line, smaller and dimmer. Clicking the
+  trace hides it again. The small chevron left of a line that has a trace does the same.
+- **Open source** (Editor only): opens your own code's first frame at its file and line.
+
+The trace entries appear only when the line has one. Showing a trace does not move what you are
+reading: at the bottom the output stays at the bottom, scrolled up the line stays where it is.
+In builds, what a trace holds depends on *Player Settings → Stack Trace*; with `None` there is
+none. WebGL builds copy through the browser's clipboard.
 
 ## Command scripts
 
