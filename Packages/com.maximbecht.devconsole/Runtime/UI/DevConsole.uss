@@ -72,6 +72,59 @@
     display: flex;
 }
 
+/* Slim vertical scroll bar for the output and the suggestions (SlimScroller adds .dc-scroller).
+   It keeps its 6 px in the layout, so lines wrap before it instead of running under it. The thumb
+   is dim while idle so it still shows there is more, and brightens on hover and, through
+   .dc-scroller--active, while the user scrolls. */
+.dc-scroller {
+    width: 6px;
+    min-width: 6px;
+    margin: 0;
+    padding: 0;
+    border-width: 0;
+    background-color: rgba(0, 0, 0, 0);
+}
+
+.dc-scroller > .unity-scroller__low-button,
+.dc-scroller > .unity-scroller__high-button {
+    display: none;
+}
+
+.dc-scroller > .unity-scroller__slider {
+    width: 6px;
+    min-width: 6px;
+    margin: 0;
+}
+
+.dc-scroller .unity-base-slider__tracker {
+    background-color: rgba(0, 0, 0, 0);
+    border-width: 0;
+}
+
+.dc-scroller .unity-base-slider__dragger,
+.dc-scroller .unity-base-slider__dragger:hover,
+.dc-scroller .unity-base-slider__dragger:active {
+    left: 0;
+    width: 6px;
+    min-height: 24px;
+    margin: 0;
+    border-width: 0;
+    border-radius: 3px;
+    background-color: rgba(255, 255, 255, 0.22);
+    transition-property: background-color;
+    transition-duration: 0.15s;
+}
+
+.dc-scroller:hover .unity-base-slider__dragger,
+.dc-scroller.dc-scroller--active .unity-base-slider__dragger {
+    background-color: rgba(255, 255, 255, 0.55);
+}
+
+/* Nothing to scroll: the bar keeps its gutter but shows no thumb. */
+.dc-scroller:disabled .unity-base-slider__dragger {
+    visibility: hidden;
+}
+
 /* Output rows are ListView items: no hover or selection highlight. */
 .output .unity-collection-view__item,
 .output .unity-collection-view__item:hover,

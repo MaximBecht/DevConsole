@@ -450,6 +450,75 @@ namespace MaximBecht.DevConsole.Tests
 
         #endregion
 
+        #region Scroll bars
+
+        private Scroller OutputBar => OutputScroll.verticalScroller;
+        private VisualElement Thumb(Scroller bar) => bar.Q(className: "unity-base-slider__dragger");
+
+        [UnityTest]
+        public IEnumerator Scrollbars_AreSlim_WithoutButtons_AndNeverOverText()
+        {
+            yield return OpenWithLines(300, mixedHeights: true);
+            view.HandleLog("long " + new string('x', 2000), "", LogType.Log);
+            for (int f = 0; f < 3; f++) yield return null;
+
+            foreach (var bar in new[] { OutputBar, view.SuggestionListView.Q<ScrollView>().verticalScroller })
+            {
+                Assert.IsTrue(bar.ClassListContains(SlimScroller.ClassName));
+                Assert.AreEqual(DisplayStyle.None, bar.lowButton.resolvedStyle.display, "no arrow buttons");
+                Assert.AreEqual(DisplayStyle.None, bar.highButton.resolvedStyle.display, "no arrow buttons");
+            }
+            Assert.AreEqual(6f, OutputBar.layout.width, 0.5f);
+            Assert.AreEqual(6f, Thumb(OutputBar).layout.width, 0.5f);
+            Assert.AreEqual(DisplayStyle.None, OutputScroll.horizontalScroller.resolvedStyle.display, "no horizontal scroll bar");
+
+            float barLeft = OutputBar.worldBound.xMin;
+            Assert.IsNotEmpty(RenderedRows);
+            foreach (var row in RenderedRows)
+            {
+                Assert.LessOrEqual(row.worldBound.xMax, barLeft, $"'{row.text.Substring(0, 10)}' ends before the bar");
+            }
+            Assert.Greater(RowOf(view.Entries.Last()).worldBound.height, 40f, "the long line wraps");
+        }
+
+        [UnityTest]
+        public IEnumerator Scrollbar_BrightensWhileScrolling_ThenDims()
+        {
+            yield return OpenWithLines(300);
+            float idleAlpha = Thumb(OutputBar).resolvedStyle.backgroundColor.a;
+            Assert.IsFalse(view.OutputScroller.IsActive, "idle at first");
+            Assert.Greater(idleAlpha, 0.1f, "dimmed, not hidden");
+
+            // New lines scroll the output, but that is not the user scrolling.
+            for (int i = 0; i < 20; i++) view.HandleLog("more " + i, "", LogType.Log);
+            for (int f = 0; f < 3; f++) yield return null;
+            Assert.IsFalse(view.OutputScroller.IsActive, "following new lines does not light the bar");
+
+            yield return ScrollUp(200);
+            Assert.IsTrue(view.OutputScroller.IsActive, "lit while scrolling");
+            yield return new WaitForSecondsRealtime(0.3f); // the colour transition
+            Assert.Greater(Thumb(OutputBar).resolvedStyle.backgroundColor.a, idleAlpha + 0.2f, "brighter than idle");
+
+            yield return new WaitForSecondsRealtime(SlimScroller.ActiveHoldMs / 1000f + 0.3f);
+            Assert.IsFalse(view.OutputScroller.IsActive, "dims again shortly after");
+        }
+
+        [UnityTest]
+        public IEnumerator Scrollbar_ShowsNoThumb_WhenNothingToScroll_ButKeepsItsGutter()
+        {
+            view.OpenConsole();
+            view.HandleLog("only line", "", LogType.Log);
+            for (int f = 0; f < 3; f++) yield return null;
+
+            Assert.AreEqual(Visibility.Hidden, Thumb(OutputBar).resolvedStyle.visibility);
+            Assert.AreEqual(6f, OutputBar.layout.width, 0.5f, "the gutter stays reserved");
+
+            yield return OpenWithLines(300);
+            Assert.AreEqual(Visibility.Visible, Thumb(OutputBar).resolvedStyle.visibility);
+        }
+
+        #endregion
+
         private void SendKey(KeyCode key)
         {
             using (var ev = KeyDownEvent.GetPooled('\0', key, EventModifiers.None))
