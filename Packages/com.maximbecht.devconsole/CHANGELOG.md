@@ -23,6 +23,10 @@ All notable changes to this package are documented here. The format follows
   ([#3](https://github.com/MaximBecht/DevConsole/issues/3)).
 
 ### Fixed
+- The suggestion list no longer runs off screen or squeezes the console. It is as tall as its
+  rows, at most ten, and never taller than the space left under the console; the rest scroll
+  with the mouse wheel. The wheel event stops in the list, and the list takes no space below its
+  last row ([#4](https://github.com/MaximBecht/DevConsole/issues/4)).
 - Logs written earlier in the same frame no longer appear between a command's `> echo` line and its result.
 
 ### Added

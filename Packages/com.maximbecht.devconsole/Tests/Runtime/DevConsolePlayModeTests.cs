@@ -519,6 +519,89 @@ namespace MaximBecht.DevConsole.Tests
 
         #endregion
 
+        #region Suggestions
+
+        private ScrollView SuggestionScroll => view.SuggestionListView.Q<ScrollView>();
+
+        private IEnumerator TypeWithMatches(int matches)
+        {
+            // Its own prefix per call, so a second call does not also match the first one's commands.
+            for (int i = 0; i < matches; i++) DevConsole.AddCommand($"sg{matches}_{i:00}", () => { });
+            view.OpenConsole();
+            yield return null;
+            view.InputField.value = $"sg{matches}_";
+            for (int f = 0; f < 3; f++) yield return null;
+        }
+
+        private void WheelSuggestions(float pixels)
+        {
+            var imgui = new Event { type = EventType.ScrollWheel, delta = new Vector2(0, pixels / SuggestionScroll.mouseWheelScrollSize) };
+            using (var wheel = WheelEvent.GetPooled(imgui))
+            {
+                wheel.target = SuggestionScroll.contentViewport;
+                SuggestionScroll.contentViewport.SendEvent(wheel);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Suggestions_FitTheirRows_AtMostTen()
+        {
+            yield return TypeWithMatches(3);
+            Assert.AreEqual(3 * DevConsoleView.SuggestionRowHeight, view.SuggestionListView.layout.height, 0.5f, "as tall as its rows");
+
+            yield return TypeWithMatches(40);
+            Assert.AreEqual(40, view.SuggestionListView.itemsSource.Count);
+            Assert.AreEqual(DevConsoleView.MaxVisibleSuggestions * DevConsoleView.SuggestionRowHeight,
+                view.SuggestionListView.layout.height, 0.5f, "capped at ten rows");
+            Assert.Greater(SuggestionScroll.verticalScroller.highValue, 0f, "the rest can be scrolled to");
+
+            view.InputField.value = string.Empty;
+            for (int f = 0; f < 3; f++) yield return null;
+            Assert.AreEqual(0f, view.SuggestionListView.layout.height, 0.5f, "takes no space without suggestions");
+        }
+
+        [UnityTest]
+        public IEnumerator Suggestions_StayOnScreen_WhenLittleSpaceIsLeftUnderTheConsole()
+        {
+            yield return TypeWithMatches(40);
+            var console = view.RootElement.Q(className: "console");
+            console.style.height = view.RootElement.layout.height - 60f;
+            for (int f = 0; f < 3; f++) yield return null;
+
+            Assert.AreEqual(view.RootElement.layout.height - 60f, console.layout.height, 0.5f, "the console keeps its height");
+            Assert.AreEqual(60f, view.SuggestionListView.layout.height, 0.5f, "the list takes only the space left");
+            Assert.LessOrEqual(view.SuggestionListView.worldBound.yMax, view.RootElement.worldBound.yMax + 0.5f);
+            Assert.Greater(SuggestionScroll.verticalScroller.highValue, 0f, "and scrolls");
+        }
+
+        [UnityTest]
+        public IEnumerator Suggestions_WheelScrollsTheList_AndStopsThere()
+        {
+            yield return TypeWithMatches(40);
+            int leaked = 0;
+            EventCallback<WheelEvent> count = _ => leaked++;
+            view.RootElement.RegisterCallback(count);
+            float outputBefore = OutputScroll.scrollOffset.y;
+
+            WheelSuggestions(100);
+            yield return null;
+            Assert.Greater(SuggestionScroll.scrollOffset.y, 0f, "the wheel scrolls the list");
+            Assert.IsTrue(view.SuggestionScroller.IsActive, "and lights its bar");
+
+            WheelSuggestions(100_000); // past the end, where the scroll view itself lets the wheel through
+            yield return null;
+            Assert.AreEqual(SuggestionScroll.verticalScroller.highValue, SuggestionScroll.scrollOffset.y, 0.5f);
+            Assert.AreEqual(0, leaked, "the wheel does not reach the console or the game");
+            Assert.AreEqual(outputBefore, OutputScroll.scrollOffset.y, "the output did not move");
+            view.RootElement.UnregisterCallback(count);
+
+            view.InputField.value = "sg40";
+            for (int f = 0; f < 3; f++) yield return null;
+            Assert.AreEqual(0f, SuggestionScroll.scrollOffset.y, 0.5f, "new suggestions start at the top");
+        }
+
+        #endregion
+
         private void SendKey(KeyCode key)
         {
             using (var ev = KeyDownEvent.GetPooled('\0', key, EventModifiers.None))

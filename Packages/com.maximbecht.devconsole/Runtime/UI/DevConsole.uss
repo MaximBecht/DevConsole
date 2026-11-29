@@ -14,6 +14,7 @@
     max-width: 100%;
     max-height: 100%;
     background-color: rgba(0, 0, 0, 0.8);
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
 }
@@ -179,12 +180,14 @@
     color: red;
 }
 
+/* DevConsoleView sets the height to its rows (ten at most). It shrinks to the space left under
+   the console and scrolls; it does not grow, so it never covers the game below its last row. */
 .suggestionListView {
     position: relative;
     background-color: transparent;
-    height: auto;
-    flex-grow: 1;
-    flex-shrink: 0;
+    flex-grow: 0;
+    flex-shrink: 1;
+    min-height: 0;
 }
 
 .console-input {

@@ -41,6 +41,10 @@ namespace MaximBecht.DevConsole
         // The output follows new lines while it is scrolled to within this many pixels of the bottom.
         internal const float AttachThreshold = 4f;
 
+        // The suggestion list is as tall as its rows, at most this many; the rest scroll.
+        internal const int MaxVisibleSuggestions = 10;
+        internal const float SuggestionRowHeight = 22f;
+
         private static DevConsoleView instance;
 
         private VisualElement rootVisualElement;
@@ -117,6 +121,7 @@ namespace MaximBecht.DevConsole
         internal Button NewLinesPill => newLinesPill;
         internal ListView SuggestionListView => suggestionListView;
         internal SlimScroller OutputScroller => outputScroller;
+        internal SlimScroller SuggestionScroller => suggestionScroller;
 
         /// <summary>True while the output follows new lines; false once the user scrolled up.</summary>
         internal bool IsFollowingOutput => followOutput;
@@ -222,6 +227,7 @@ namespace MaximBecht.DevConsole
             if (outputScrollView != null) UnregisterOutputScrollCallbacks();
             outputScroller?.Detach();
             suggestionScroller?.Detach();
+            suggestionListView?.UnregisterCallback<WheelEvent>(OnSuggestionWheel);
             outputScroller = null;
             suggestionScroller = null;
             if (newLinesPill != null) newLinesPill.clicked -= FollowOutput;
@@ -441,7 +447,11 @@ namespace MaximBecht.DevConsole
         {
             suggestionList.Clear();
             suggestionList.AddRange(DevConsole.Registry.Search(evt.newValue));
-            suggestionListView?.RefreshItems();
+            if (suggestionListView == null) return;
+            // USS shrinks it further when less space is left under the console (flex-shrink).
+            suggestionListView.style.height = Mathf.Min(suggestionList.Count, MaxVisibleSuggestions) * SuggestionRowHeight;
+            suggestionListView.RefreshItems();
+            suggestionListView.Q<ScrollView>().scrollOffset = Vector2.zero;
         }
 
         private void OnEnabledChanged(bool enabled)
@@ -748,7 +758,8 @@ namespace MaximBecht.DevConsole
             if (suggestionListView == null) return;
 
             suggestionListView.itemsSource = suggestionList;
-            suggestionListView.fixedItemHeight = 22;
+            suggestionListView.fixedItemHeight = SuggestionRowHeight;
+            suggestionListView.style.height = 0;
             suggestionListView.makeItem = () =>
             {
                 var suggestionLabel = new Label();
@@ -761,8 +772,13 @@ namespace MaximBecht.DevConsole
             // Suppress the default "List is empty" label.
             suggestionListView.makeNoneElement = () => null;
             suggestionScroller = SlimScroller.Attach(suggestionListView.Q<ScrollView>());
+            suggestionListView.RegisterCallback<WheelEvent>(OnSuggestionWheel);
             suggestionListView.Rebuild();
         }
+
+        // The scroll view lets the wheel through once it reaches an end, so it would bubble on to
+        // the console and the game. The list keeps it.
+        private static void OnSuggestionWheel(WheelEvent evt) => evt.StopPropagation();
 
         #endregion
     }
