@@ -79,7 +79,8 @@ Destroyed objects are dropped automatically.
 | `heal` / `heal 25`      | calls the method (missing args use their defaults)  |
 | `say "hello world"`     | quotes keep spaces together                         |
 
-**Up/Down** walk through the history, **Tab** completes the command name. Names are case-insensitive,
+**Up/Down** walk through the history, **Tab** completes the command name. Clicking a suggestion
+below the input puts its name in place of the typed one and keeps any arguments. Names are case-insensitive,
 and numbers always use `.` as the decimal separator, whatever the OS locale.
 Supported types: numbers, `bool` (`true/false/1/0/on/off`), `string`, enums, `Vector2/3/4`, and
 `Color` (`#ff8800`, `red`, `1,0.5,0`).

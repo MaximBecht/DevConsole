@@ -57,7 +57,7 @@ namespace MaximBecht.DevConsole
         private SlimScroller suggestionScroller;
         private TooltipController tooltipController;
 
-        private readonly List<string> suggestionList = new List<string>();
+        private readonly List<CommandSuggestion> suggestionList = new List<CommandSuggestion>();
         private ConsoleBuffer<ConsoleEntry> entries;
 
         // Application.logMessageReceivedThreaded can fire on any thread; UI Toolkit may only be touched
@@ -435,6 +435,28 @@ namespace MaximBecht.DevConsole
             if (completed != null) SetInput(completed);
         }
 
+        /// <summary>
+        /// Puts the suggestion's command into the input in place of the typed command word, keeping
+        /// any arguments, and gives the field the focus back with the caret at the end.
+        /// </summary>
+        internal void AcceptSuggestion(int index)
+        {
+            if (inputField == null || index < 0 || index >= suggestionList.Count) return;
+            SetInput(CommandRegistry.ReplaceCommandWord(inputField.value, suggestionList[index].Name));
+            FocusInput();
+        }
+
+        // Clicking the list takes the focus from the field; it has to be set again, after the click.
+        private void FocusInput()
+        {
+            inputField.schedule.Execute(() =>
+            {
+                inputField.Focus();
+                int end = inputField.value.Length;
+                inputField.SelectRange(end, end);
+            });
+        }
+
         private void SetInput(string text)
         {
             inputField.value = text;
@@ -446,7 +468,7 @@ namespace MaximBecht.DevConsole
         private void OnInputChanged(ChangeEvent<string> evt)
         {
             suggestionList.Clear();
-            suggestionList.AddRange(DevConsole.Registry.Search(evt.newValue));
+            suggestionList.AddRange(DevConsole.Registry.Suggest(evt.newValue));
             if (suggestionListView == null) return;
             // USS shrinks it further when less space is left under the console (flex-shrink).
             suggestionListView.style.height = Mathf.Min(suggestionList.Count, MaxVisibleSuggestions) * SuggestionRowHeight;
@@ -760,13 +782,8 @@ namespace MaximBecht.DevConsole
             suggestionListView.itemsSource = suggestionList;
             suggestionListView.fixedItemHeight = SuggestionRowHeight;
             suggestionListView.style.height = 0;
-            suggestionListView.makeItem = () =>
-            {
-                var suggestionLabel = new Label();
-                suggestionLabel.AddToClassList("suggestion");
-                return suggestionLabel;
-            };
-            suggestionListView.bindItem = (e, i) => ((Label)e).text = suggestionList[i];
+            suggestionListView.makeItem = MakeSuggestionRow;
+            suggestionListView.bindItem = BindSuggestionRow;
             suggestionListView.selectionType = SelectionType.None;
             suggestionListView.focusable = false;
             // Suppress the default "List is empty" label.
@@ -774,6 +791,27 @@ namespace MaximBecht.DevConsole
             suggestionScroller = SlimScroller.Attach(suggestionListView.Q<ScrollView>());
             suggestionListView.RegisterCallback<WheelEvent>(OnSuggestionWheel);
             suggestionListView.Rebuild();
+        }
+
+        private VisualElement MakeSuggestionRow()
+        {
+            var label = new Label();
+            label.AddToClassList("suggestion");
+            // Rows are recycled; userData holds the index of the suggestion the row shows.
+            label.RegisterCallback<ClickEvent>(evt =>
+            {
+                if (evt.button != 0 || label.userData is not int index) return;
+                AcceptSuggestion(index);
+                evt.StopPropagation();
+            });
+            return label;
+        }
+
+        private void BindSuggestionRow(VisualElement element, int index)
+        {
+            var label = (Label)element;
+            label.userData = index;
+            label.text = suggestionList[index].Text;
         }
 
         // The scroll view lets the wheel through once it reaches an end, so it would bubble on to
