@@ -337,18 +337,36 @@ namespace MaximBecht.DevConsole
         #region Search & completion
 
         /// <summary>One line per matching command name: usage, current values per owner and description.</summary>
-        public List<string> Search(string input)
+        public List<string> Search(string input) => Suggest(input).Select(s => s.Text).ToList();
+
+        /// <summary>
+        /// The commands whose name contains the command word of <paramref name="input"/>, each with its
+        /// <see cref="Describe"/> line. Empty when nothing is typed.
+        /// </summary>
+        public List<CommandSuggestion> Suggest(string input)
         {
-            var result = new List<string>();
+            var result = new List<CommandSuggestion>();
             string term = CommandWord(input);
             if (term == null) return result;
 
             foreach (var name in Names.Where(n => n.Contains(term, StringComparison.OrdinalIgnoreCase)))
             {
                 string line = Describe(name);
-                if (line != null) result.Add(line);
+                if (line != null) result.Add(new CommandSuggestion(name, line));
             }
             return result;
+        }
+
+        /// <summary>
+        /// <paramref name="input"/> with its command word replaced by <paramref name="name"/>. Arguments
+        /// already typed are kept; without any, a space follows so the next one can be typed right away.
+        /// </summary>
+        public static string ReplaceCommandWord(string input, string name)
+        {
+            string trimmed = (input ?? string.Empty).TrimStart();
+            int space = trimmed.IndexOfAny(new[] { ' ', '\t' });
+            string arguments = space < 0 ? string.Empty : trimmed.Substring(space);
+            return arguments.Trim().Length == 0 ? name + " " : name + arguments;
         }
 
         /// <summary>"name usage = value [owner]; ... - description", or null for an unknown name.</summary>
@@ -433,5 +451,23 @@ namespace MaximBecht.DevConsole
             public new bool Equals(object x, object y) => ReferenceEquals(x, y);
             public int GetHashCode(object obj) => RuntimeHelpers.GetHashCode(obj);
         }
+    }
+
+    /// <summary>A command offered for the typed input: its name and the line shown for it.</summary>
+    public readonly struct CommandSuggestion
+    {
+        /// <summary>The command name, which accepting the suggestion inserts.</summary>
+        public string Name { get; }
+
+        /// <summary>What the list shows: <see cref="CommandRegistry.Describe"/> of the command.</summary>
+        public string Text { get; }
+
+        public CommandSuggestion(string name, string text)
+        {
+            Name = name;
+            Text = text;
+        }
+
+        public override string ToString() => Text;
     }
 }

@@ -600,6 +600,55 @@ namespace MaximBecht.DevConsole.Tests
             Assert.AreEqual(0f, SuggestionScroll.scrollOffset.y, 0.5f, "new suggestions start at the top");
         }
 
+        private Label[] SuggestionRows => view.SuggestionListView.Query<Label>(className: "suggestion").ToList()
+            .Where(l => l.resolvedStyle.display == DisplayStyle.Flex && l.userData is int).ToArray();
+
+        private Label SuggestionRow(string name) =>
+            SuggestionRows.FirstOrDefault(l => l.text.StartsWith(name + " ", System.StringComparison.Ordinal) || l.text == name);
+
+        // A real mouse click, picked by position like one from the player: down and up on the row.
+        private void Click(VisualElement element)
+        {
+            Vector2 position = element.worldBound.center;
+            using (var down = PointerDownEvent.GetPooled(new Event { type = EventType.MouseDown, mousePosition = position, button = 0, clickCount = 1 }))
+                view.RootElement.SendEvent(down);
+            using (var up = PointerUpEvent.GetPooled(new Event { type = EventType.MouseUp, mousePosition = position, button = 0, clickCount = 1 }))
+                view.RootElement.SendEvent(up);
+        }
+
+        private bool InputHasFocus()
+        {
+            var focused = view.InputField.focusController?.focusedElement as VisualElement;
+            return focused != null && (focused == view.InputField || view.InputField.Contains(focused));
+        }
+
+        [UnityTest]
+        public IEnumerator Suggestions_Click_InsertsTheCommand_KeepsArguments_AndRefocuses()
+        {
+            DevConsole.Register(new GameObject("Hero").AddComponent<PlayModeHealth>());
+            view.OpenConsole();
+            yield return null;
+            view.InputField.value = "heal 50";
+            for (int f = 0; f < 3; f++) yield return null;
+            Assert.IsTrue(InputHasFocus(), "precondition: typing in the field");
+
+            var row = SuggestionRow("pm_heal");
+            Assert.IsNotNull(row, "pm_heal is suggested");
+            Click(row);
+            for (int f = 0; f < 3; f++) yield return null;
+
+            Assert.AreEqual("pm_heal 50", view.InputField.value, "only the command word is replaced");
+            Assert.IsTrue(InputHasFocus(), "the field has the focus again");
+            Assert.AreEqual(view.InputField.value.Length, view.InputField.cursorIndex, "caret at the end");
+            Assert.AreEqual(view.InputField.value.Length, view.InputField.selectIndex, "nothing selected");
+
+            view.InputField.value = "pm_heal";
+            for (int f = 0; f < 3; f++) yield return null;
+            Click(SuggestionRow("pm_heal"));
+            yield return null;
+            Assert.AreEqual("pm_heal ", view.InputField.value, "a space follows when there are no arguments");
+        }
+
         #endregion
 
         private void SendKey(KeyCode key)

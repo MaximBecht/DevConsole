@@ -22,6 +22,11 @@ All notable changes to this package are documented here. The format follows
   keeps its own gutter, so lines wrap before it and never run under it
   ([#3](https://github.com/MaximBecht/DevConsole/issues/3)).
 
+- Suggestions can be clicked: the command replaces the typed command word in the input, arguments
+  already typed are kept, and the input gets the focus back with the caret at the end. Hovering a
+  suggestion lights its row instead of turning the text red
+  ([#5](https://github.com/MaximBecht/DevConsole/issues/5)).
+
 ### Fixed
 - The suggestion list no longer runs off screen or squeezes the console. It is as tall as its
   rows, at most ten, and never taller than the space left under the console; the rest scroll
@@ -30,6 +35,9 @@ All notable changes to this package are documented here. The format follows
 - Logs written earlier in the same frame no longer appear between a command's `> echo` line and its result.
 
 ### Added
+- `CommandRegistry.Suggest` returns the matches as `CommandSuggestion`s, each with the command
+  name next to its display text, and `CommandRegistry.ReplaceCommandWord` swaps the command word
+  of an input line while keeping its arguments.
 - PlayMode stress tests (category `Stress`) that write their timings to `Logs/DevConsoleStress.txt`.
 
 ## [0.1.0] - 2026-11-28

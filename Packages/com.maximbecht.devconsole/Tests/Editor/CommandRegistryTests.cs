@@ -318,6 +318,26 @@ namespace MaximBecht.DevConsole.Tests
         }
 
         [Test]
+        public void Suggest_CarriesTheNameNextToTheDisplayText()
+        {
+            var results = registry.Suggest("heal 50");
+            Assert.AreEqual(1, results.Count);
+            Assert.AreEqual("health", results[0].Name);
+            Assert.AreEqual(registry.Describe("health"), results[0].Text);
+        }
+
+        [TestCase("heal", "health", "health ")]
+        [TestCase("heal ", "health", "health ")]
+        [TestCase("  heal", "health", "health ")]
+        [TestCase("heal 50", "health", "health 50")]
+        [TestCase("heal  50 <Player>", "health", "health  50 <Player>")]
+        [TestCase("", "health", "health ")]
+        public void ReplaceCommandWord_KeepsTheArguments(string input, string name, string expected)
+        {
+            Assert.AreEqual(expected, CommandRegistry.ReplaceCommandWord(input, name));
+        }
+
+        [Test]
         public void Complete_UniqueMatch_AddsSpace()
         {
             Assert.AreEqual("health ", registry.Complete("hea"));
