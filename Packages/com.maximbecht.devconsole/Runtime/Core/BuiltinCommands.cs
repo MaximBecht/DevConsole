@@ -45,6 +45,17 @@ namespace MaximBecht.DevConsole
             return string.Empty;
         }
 
+        [ConsoleMethod("collapse", "Shows a message that repeats as one line with a count (on/off; no argument toggles)")]
+        private static CommandResult Collapse(bool? on = null)
+        {
+            var view = DevConsoleView.Instance;
+            if (view == null) return CommandResult.Error("There is no console window.");
+            view.CollapseRepeats = on ?? !view.CollapseRepeats;
+            return CommandResult.Ok(view.CollapseRepeats
+                ? "Repeated messages collapse into one line."
+                : "Repeated messages each take a line.");
+        }
+
         [ConsoleMethod("echo", "Prints the text")]
         private static string Echo(string text = "") => text;
 

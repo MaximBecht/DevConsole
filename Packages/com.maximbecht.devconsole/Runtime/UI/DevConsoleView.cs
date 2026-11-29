@@ -34,6 +34,9 @@ namespace MaximBecht.DevConsole
         [Min(10)]
         [SerializeField] private int maxLines = 1000;
 
+        [Tooltip("A message that arrives again right after itself (same type, text and stack trace) adds to a ×N count on its line instead of taking a new one.")]
+        [SerializeField] private bool collapseRepeats = true;
+
         // Text layout cost grows with length; a huge message would stall every frame its row is
         // rebuilt. The entry keeps the full message, only the displayed text is cut.
         internal const int MaxDisplayChars = 10_000;
@@ -119,6 +122,13 @@ namespace MaximBecht.DevConsole
                 }
             }
         }
+
+        /// <summary>
+        /// While true, a message equal to the line before it (type, text and stack trace) raises that
+        /// line's ×N count instead of adding a line. Only consecutive messages collapse, so the output
+        /// keeps the order things happened in. Lines already collapsed stay so when it is turned off.
+        /// </summary>
+        public bool CollapseRepeats { get => collapseRepeats; set => collapseRepeats = value; }
 
         /// <summary>Raised when the console opens (true) or closes (false). Use it to pause game input.</summary>
         public event Action<bool> OpenStateChanged;
@@ -304,14 +314,14 @@ namespace MaximBecht.DevConsole
             FollowOutput();
             // Logs queued earlier this frame belong before the echo, not between it and the result.
             DrainPendingLogs();
-            AddEntry(new ConsoleEntry("> " + command, null, LogType.Log, isInput: true));
+            AddLine("> " + command, null, LogType.Log, isInput: true);
 
             var result = DevConsole.Execute(command);
             // Show logs the command itself produced before its result line.
             DrainPendingLogs();
             if (!string.IsNullOrEmpty(result.Message))
             {
-                AddEntry(new ConsoleEntry(result.Message, null, result.Success ? LogType.Log : LogType.Error));
+                AddLine(result.Message, null, result.Success ? LogType.Log : LogType.Error);
             }
             return result;
         }
@@ -525,15 +535,30 @@ namespace MaximBecht.DevConsole
 
         #region Output
 
-        private void AddEntry(ConsoleEntry entry)
+        private void AddLine(string message, string stackTrace, LogType type, bool isInput = false)
         {
-            Append(entry);
+            Append(message, stackTrace, type, isInput);
             MarkOutputDirty();
         }
 
-        private void Append(ConsoleEntry entry)
+        private void Append(string message, string stackTrace, LogType type, bool isInput = false)
         {
-            if (Entries.Add(entry, out var dropped)) OnDropped(dropped);
+            // A repeat only changes the count on the newest line, which every view of the output
+            // shares (the buffer and the frozen copy hold the same entry): no line is added or trimmed,
+            // and the "new" count stays, as nothing new is there to scroll to.
+            var buffer = Entries;
+            if (collapseRepeats && buffer.Count > 0)
+            {
+                var last = buffer[buffer.Count - 1];
+                if (last.IsRepeatOf(message, stackTrace, type, isInput))
+                {
+                    last.AddRepeat();
+                    return;
+                }
+            }
+
+            var entry = new ConsoleEntry(message, stackTrace, type, isInput);
+            if (buffer.Add(entry, out var dropped)) OnDropped(dropped);
             if (!followOutput)
             {
                 unseenLines++;
@@ -760,7 +785,7 @@ namespace MaximBecht.DevConsole
             bool any = false;
             while (pendingLogs.TryDequeue(out var log))
             {
-                Append(new ConsoleEntry(log.message, log.stackTrace, log.type));
+                Append(log.message, log.stackTrace, log.type);
                 any = true;
             }
             if (any) MarkOutputDirty();
@@ -793,14 +818,16 @@ namespace MaximBecht.DevConsole
         }
 
         /// <summary>
-        /// One output line: a marker (a small chevron on lines with a stack trace), the message, and
-        /// under it the stack trace while it is expanded. Rows are recycled; Entry is the one shown.
+        /// One output line: a marker (a small chevron on lines with a stack trace), the message, a ×N
+        /// badge while it repeated, and under it the stack trace while it is expanded. Rows are
+        /// recycled; Entry is the one shown.
         /// </summary>
         internal sealed class OutputRow : VisualElement
         {
             public readonly VisualElement Marker = new VisualElement();
             public readonly Label Message = new Label();
             public readonly Label Trace = new Label();
+            public readonly Label RepeatCount = new Label();
             public ConsoleEntry Entry;
 
             public OutputRow()
@@ -816,8 +843,11 @@ namespace MaximBecht.DevConsole
                 Trace.AddToClassList("console-trace");
                 // Traces are full of "<Start>b__0" and "<filename unknown>", which are not tags.
                 Trace.enableRichText = false;
+                RepeatCount.AddToClassList("console-count");
+                RepeatCount.enableRichText = false;
                 line.Add(Marker);
                 line.Add(Message);
+                line.Add(RepeatCount);
                 Add(line);
                 Add(Trace);
             }
@@ -862,6 +892,12 @@ namespace MaximBecht.DevConsole
             label.EnableInClassList("console-warning", entry.IsWarning);
             label.EnableInClassList("console-info", !entry.IsError && !entry.IsWarning);
 
+            bool repeated = entry.Count > 1;
+            row.RepeatCount.EnableInClassList("console-count--visible", repeated);
+            row.RepeatCount.EnableInClassList("console-count--error", entry.IsError);
+            row.RepeatCount.EnableInClassList("console-count--warning", entry.IsWarning);
+            row.RepeatCount.text = repeated ? $"×{entry.Count:N0}" : string.Empty;
+
             bool expanded = entry.HasStackTrace && entry.StackTraceExpanded;
             row.Marker.EnableInClassList("console-marker--visible", entry.HasStackTrace);
             row.Marker.EnableInClassList("console-marker--expanded", expanded);
@@ -904,12 +940,15 @@ namespace MaximBecht.DevConsole
         private Vector2 menuPosition; // panel space; "Copied" shows there
         private IVisualElementScheduledItem hideToast;
 
-        /// <summary>The menu entries for a line, in order. Copy always takes the whole message.</summary>
+        /// <summary>
+        /// The menu entries for a line, in order. Copy always takes the whole message, once, with
+        /// "(repeated N×)" after it when it collapsed.
+        /// </summary>
         internal List<EntryMenuItem> GetEntryMenuItems(ConsoleEntry entry)
         {
             var items = new List<EntryMenuItem>
             {
-                new EntryMenuItem(CopyMessageItem, () => CopyToClipboard(entry.Message)),
+                new EntryMenuItem(CopyMessageItem, () => CopyToClipboard(entry.MessageForCopy)),
             };
             if (!entry.HasStackTrace) return items;
 

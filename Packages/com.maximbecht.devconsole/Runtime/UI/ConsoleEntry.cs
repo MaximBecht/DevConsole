@@ -17,6 +17,9 @@ namespace MaximBecht.DevConsole
         /// </summary>
         public bool StackTraceExpanded;
 
+        /// <summary>How many times the message arrived in a row (see <see cref="IsRepeatOf"/>); 1 at first.</summary>
+        public int Count { get; private set; } = 1;
+
         // Parsed on first use: most entries are never hovered.
         private bool framesParsed;
         private TraceFrame? callingFrame;
@@ -47,8 +50,34 @@ namespace MaximBecht.DevConsole
             get { ParseFrames(); return sourceFrame; }
         }
 
+        /// <summary>
+        /// True when a log with this type, message and stack trace is the same message again. Typed
+        /// commands (<see cref="IsInput"/>) never repeat: each one is something the user did. It
+        /// compares the raw values as they arrive, so a repeat costs no allocation.
+        /// </summary>
+        public bool IsRepeatOf(string message, string stackTrace, LogType type, bool isInput = false)
+        {
+            if (IsInput || isInput || type != Type) return false;
+            if (!string.Equals(Message, message ?? string.Empty, System.StringComparison.Ordinal)) return false;
+
+            // The same normalization as the constructor: trailing whitespace is not part of the trace.
+            int length = stackTrace?.Length ?? 0;
+            while (length > 0 && char.IsWhiteSpace(stackTrace[length - 1])) length--;
+            if (length != StackTrace.Length) return false;
+            return length == 0 || string.CompareOrdinal(StackTrace, 0, stackTrace, 0, length) == 0;
+        }
+
+        /// <summary>Counts one more arrival of the same message.</summary>
+        public void AddRepeat()
+        {
+            if (Count < int.MaxValue) Count++;
+        }
+
+        /// <summary>The message for the clipboard: once, with the count when it repeated.</summary>
+        public string MessageForCopy => Count > 1 ? $"{Message} (repeated {Count:N0}×)" : Message;
+
         /// <summary>The whole message with its stack trace under it, for the clipboard.</summary>
-        public string MessageWithStackTrace => HasStackTrace ? Message + "\n" + StackTrace : Message;
+        public string MessageWithStackTrace => HasStackTrace ? MessageForCopy + "\n" + StackTrace : MessageForCopy;
 
         private void ParseFrames()
         {

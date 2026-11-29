@@ -45,6 +45,8 @@ All notable changes to this package are documented here. The format follows
   with the mouse wheel. The wheel event stops in the list, and the list takes no space below its
   last row ([#4](https://github.com/MaximBecht/DevConsole/issues/4)).
 - Logs written earlier in the same frame no longer appear between a command's `> echo` line and its result.
+- Usage and error messages name an optional `bool?` (or other nullable) parameter by its type,
+  `Boolean`, instead of ``Nullable`1``.
 
 ### Added
 - Right-click any output line for **Copy message**, **Copy message with stack trace**,
@@ -57,6 +59,13 @@ All notable changes to this package are documented here. The format follows
   belongs to the message, so it survives scrolling. Showing or hiding it keeps the view attached
   at the bottom, and while scrolled up the line stays where it is
   ([#9](https://github.com/MaximBecht/DevConsole/issues/9)).
+- A message that repeats right after itself (same type, text and stack trace) adds to a `×N` badge
+  on its line instead of taking a new line, so an error logged every frame no longer pushes
+  everything else out of `maxLines`. Only consecutive messages collapse; typed commands never do.
+  The badge updates without moving the view. Copying the line takes the message once, with
+  `(repeated N×)` after it. On by default: `collapseRepeats` on `DevConsoleView`
+  (`CollapseRepeats` in code) and the `collapse [on|off]` command turn it off
+  ([#8](https://github.com/MaximBecht/DevConsole/issues/8)).
 - `CommandRegistry.Suggest` returns the matches as `CommandSuggestion`s, each with the command
   name next to its display text, and `CommandRegistry.ReplaceCommandWord` swaps the command word
   of an input line while keeping its arguments.

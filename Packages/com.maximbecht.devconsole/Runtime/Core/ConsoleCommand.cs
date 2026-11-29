@@ -166,12 +166,15 @@ namespace MaximBecht.DevConsole
                 {
                     var p = parameters[i];
                     if (i > 0) s.Append(", ");
-                    s.Append(p.ParameterType.Name).Append(' ').Append(p.Name);
+                    s.Append(TypeName(p)).Append(' ').Append(p.Name);
                     if (p.HasDefaultValue) s.Append(" = ").Append(ConsoleTypeConverter.Format(p.DefaultValue));
                 }
                 return s.ToString();
             }
         }
+
+        // "Boolean", not "Nullable`1", for an optional bool? parameter.
+        private static string TypeName(ParameterInfo p) => (Nullable.GetUnderlyingType(p.ParameterType) ?? p.ParameterType).Name;
 
         private string UsageHint => parameters.Length == 0 ? Name : $"{Name} {Usage}";
 
@@ -200,7 +203,7 @@ namespace MaximBecht.DevConsole
                 if (i < args.Length)
                 {
                     if (!ConsoleTypeConverter.TryConvert(args[i], parameter.ParameterType, out values[i]))
-                        return CommandResult.Error($"Cannot convert '{args[i]}' to {parameter.ParameterType.Name} for parameter '{parameter.Name}'.");
+                        return CommandResult.Error($"Cannot convert '{args[i]}' to {TypeName(parameter)} for parameter '{parameter.Name}'.");
                 }
                 else if (parameter.HasDefaultValue)
                 {
@@ -208,7 +211,7 @@ namespace MaximBecht.DevConsole
                 }
                 else
                 {
-                    return CommandResult.Error($"Missing argument '{parameter.Name}' ({parameter.ParameterType.Name}). Usage: {UsageHint}");
+                    return CommandResult.Error($"Missing argument '{parameter.Name}' ({TypeName(parameter)}). Usage: {UsageHint}");
                 }
             }
 

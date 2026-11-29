@@ -204,6 +204,36 @@
     -unity-font-style: normal; /*bold*/
 }
 
+/* "×128" at the end of a line whose message arrived again and again. Tinted like its line. */
+.console-count {
+    display: none;
+    flex-shrink: 0;
+    align-self: flex-start;
+    margin: 1px 12px 0px -4px;
+    padding: 0px 6px;
+    height: 18px;
+    border-radius: 9px;
+    background-color: rgba(176, 196, 222, 0.16);
+    color: rgba(176, 196, 222, 0.9);
+    font-size: 13px;
+    -unity-text-align: middle-center;
+    -unity-font-definition: url("../Fonts/CourierPrime/CourierPrime-Bold.ttf");
+}
+
+.console-count--visible {
+    display: flex;
+}
+
+.console-count--warning {
+    background-color: rgba(240, 173, 78, 0.18);
+    color: rgba(240, 173, 78, 0.95);
+}
+
+.console-count--error {
+    background-color: rgba(255, 107, 107, 0.18);
+    color: rgba(255, 107, 107, 0.95);
+}
+
 /* The stack trace under its line (shown from the right-click menu or the marker; click it to hide). */
 .console-trace {
     display: none;

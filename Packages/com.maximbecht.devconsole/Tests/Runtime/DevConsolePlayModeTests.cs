@@ -963,6 +963,154 @@ namespace MaximBecht.DevConsole.Tests
 
         #endregion
 
+        #region Collapsing repeats
+
+        private int[] Counts => view.Entries.Select(e => e.Count).ToArray();
+
+        private Label BadgeOf(ConsoleEntry entry) => OutputRowOf(entry)?.RepeatCount;
+
+        private void Log(string message, string trace = Trace, LogType type = LogType.Error, int times = 1)
+        {
+            for (int i = 0; i < times; i++) view.HandleLog(message, trace, type);
+        }
+
+        [UnityTest]
+        public IEnumerator Collapse_ConsecutiveRepeats_TakeOneLine_WithACount()
+        {
+            Assert.IsTrue(view.CollapseRepeats, "on by default");
+            view.OpenConsole();
+            Log("again", times: 5);
+            Log("other");
+            Log("again", times: 2);
+            for (int f = 0; f < 3; f++) yield return null;
+
+            CollectionAssert.AreEqual(new[] { "again", "other", "again" }, Lines, "only consecutive messages collapse");
+            CollectionAssert.AreEqual(new[] { 5, 1, 2 }, Counts);
+            var badge = BadgeOf(view.Entries[0]);
+            Assert.IsTrue(IsShown(badge));
+            Assert.AreEqual("×5", badge.text);
+            Assert.IsTrue(badge.ClassListContains("console-count--error"), "tinted like its line");
+            Assert.Greater(badge.worldBound.xMin, OutputRowOf(view.Entries[0]).Message.worldBound.xMin, "after the message");
+            Assert.IsFalse(IsShown(BadgeOf(view.Entries[1])), "no badge on a line that came once");
+            Assert.AreEqual("×2", BadgeOf(view.Entries[2]).text);
+        }
+
+        [Test]
+        public void Collapse_SameMessage_FromAnotherPlaceOrOfAnotherType_StaysSeparate()
+        {
+            Log("boom");
+            Log("boom", Trace.Replace("ConsoleEntry.cs:12", "ConsoleEntry.cs:99"));
+            Log("boom", type: LogType.Warning);
+            Log("boom", type: LogType.Warning);
+            view.DrainPendingLogs();
+
+            CollectionAssert.AreEqual(new[] { 1, 1, 2 }, Counts);
+        }
+
+        [Test]
+        public void Collapse_TypedCommands_AreNeverCollapsed()
+        {
+            DevConsole.AddCommand("pm_quiet", () => string.Empty); // prints nothing
+            view.Submit("pm_quiet");
+            view.Submit("pm_quiet");
+            CollectionAssert.AreEqual(new[] { "> pm_quiet", "> pm_quiet" }, Lines);
+        }
+
+        [Test]
+        public void Collapse_Copy_TakesTheMessageOnce_WithTheCount()
+        {
+            string saved = GUIUtility.systemCopyBuffer;
+            try
+            {
+                Log("copied", times: 3);
+                view.DrainPendingLogs();
+                var items = view.GetEntryMenuItems(view.Entries.Single());
+                items[0].Action();
+                Assert.AreEqual("copied (repeated 3×)", GUIUtility.systemCopyBuffer);
+                items[1].Action();
+                Assert.AreEqual("copied (repeated 3×)\n" + Trace.TrimEnd(), GUIUtility.systemCopyBuffer);
+            }
+            finally
+            {
+                GUIUtility.systemCopyBuffer = saved;
+            }
+        }
+
+        [Test]
+        public void Collapse_CanBeTurnedOff_InCodeAndWithTheCommand()
+        {
+            view.Submit("collapse off");
+            Assert.IsFalse(view.CollapseRepeats);
+            Assert.AreEqual("Repeated messages each take a line.", Lines.Last());
+            Log("each", times: 3);
+            view.DrainPendingLogs();
+            Assert.AreEqual(3, Lines.Count(l => l == "each"));
+
+            view.Submit("collapse");
+            Assert.IsTrue(view.CollapseRepeats, "no argument toggles");
+            Log("each", times: 3);
+            view.DrainPendingLogs();
+            Assert.AreEqual(4, Lines.Count(l => l == "each"), "the command's output came between: one new line");
+            Assert.AreEqual(3, view.Entries.Last().Count);
+
+            view.CollapseRepeats = false;
+            Assert.AreEqual("Repeated messages each take a line.", DevConsole.Execute("collapse false").Message);
+            StringAssert.Contains("Boolean on", DevConsole.Execute("help collapse").Message);
+        }
+
+        [UnityTest]
+        public IEnumerator Collapse_ErrorEveryFrame_DoesNotPushOtherLinesOut()
+        {
+            view.MaxLines = 50;
+            view.OpenConsole();
+            view.HandleLog("logged before the spam", "", LogType.Log);
+            Log("NullReferenceException: every frame");
+            for (int f = 0; f < 3; f++) yield return null;
+            // From here on only repeats arrive: the line stays where it is and its count goes up.
+            for (int f = 0; f < 60; f++)
+            {
+                Log("NullReferenceException: every frame", times: 20);
+                yield return null;
+                Assert.IsTrue(view.IsFollowingOutput, $"still attached in frame {f}");
+                Assert.IsTrue(NewestIsVisible(), $"the spamming line is visible in frame {f}");
+            }
+            yield return null;
+
+            CollectionAssert.AreEqual(new[] { "logged before the spam", "NullReferenceException: every frame" }, Lines);
+            Assert.AreEqual(1201, view.Entries.Last().Count);
+            Assert.AreEqual($"×{1201:N0}", BadgeOf(view.Entries.Last()).text);
+        }
+
+        [UnityTest]
+        public IEnumerator Collapse_CountGrowsWhileScrolledUp_WithoutMovingTheView()
+        {
+            yield return OpenWithLines(300, mixedHeights: true);
+            Log("repeating below");
+            for (int f = 0; f < 3; f++) yield return null;
+            yield return ScrollUp(400);
+            Assert.IsFalse(view.IsFollowingOutput);
+
+            var (anchor, top) = TopVisibleRow();
+            for (int f = 0; f < 30; f++)
+            {
+                Log("repeating below", times: 10);
+                yield return null;
+                var row = RowOf(anchor);
+                Assert.IsNotNull(row, $"the line being read is still shown in frame {f}");
+                Assert.AreEqual(top, row.worldBound.yMin - OutputScroll.contentViewport.worldBound.yMin, 1f, $"no drift in frame {f}");
+            }
+            Assert.AreEqual(301, view.Entries.Last().Count);
+            Assert.AreEqual(0, view.UnseenLineCount, "a repeat is no new line");
+            Assert.IsFalse(view.NewLinesPill.ClassListContains("new-lines-pill--visible"));
+            Assert.IsFalse(view.IsFollowingOutput, "still scrolled up");
+
+            view.FollowOutput();
+            for (int f = 0; f < 3; f++) yield return null;
+            Assert.AreEqual("×301", BadgeOf(view.Entries.Last()).text, "the badge shows the count once it is in view");
+        }
+
+        #endregion
+
         private void SendKey(KeyCode key, EventModifiers modifiers = EventModifiers.None)
         {
             using (var ev = KeyDownEvent.GetPooled('\0', key, modifiers))
