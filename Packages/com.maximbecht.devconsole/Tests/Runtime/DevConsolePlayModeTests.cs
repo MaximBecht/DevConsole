@@ -29,8 +29,11 @@ namespace MaximBecht.DevConsole.Tests
         private GameObject consoleObject;
         private DevConsoleView view;
 
-        private VisualElement Output => view.RootElement.Q(className: "output");
-        private string[] Lines => Output.Children().OfType<Label>().Select(l => l.text).ToArray();
+        private string[] Lines => view.Entries.Select(e => e.Message).ToArray();
+
+        // Rows the list view has actually built and laid out (only the visible part of the output).
+        private Label[] RenderedRows => view.OutputListView.Query<Label>(className: "console-line").ToList()
+            .Where(l => l.resolvedStyle.display == DisplayStyle.Flex && l.userData != null).ToArray();
 
         [UnitySetUp]
         public IEnumerator SetUp()
@@ -138,8 +141,52 @@ namespace MaximBecht.DevConsole.Tests
         public void FailedCommand_IsShownAsError()
         {
             view.Submit("does_not_exist");
-            var last = Output.Children().OfType<Label>().Last();
-            Assert.IsTrue(last.ClassListContains("console-error"));
+            Assert.IsTrue(view.Entries.Last().IsError);
+        }
+
+        [UnityTest]
+        public IEnumerator Output_RendersOnlyVisibleRows_ScrolledToNewest()
+        {
+            view.OpenConsole();
+            for (int i = 0; i < 1000; i++) Debug.Log(i % 3 == 0 ? "warning-ish " + i : "row " + i);
+            view.Submit("does_not_exist");
+            for (int f = 0; f < 5; f++) yield return null;
+
+            var rows = RenderedRows;
+            Assert.Greater(rows.Length, 0, "some rows are rendered");
+            Assert.Less(rows.Length, 100, "only the visible rows are built");
+
+            var newest = rows.OrderByDescending(r => r.worldBound.yMax).First();
+            Assert.AreSame(view.Entries.Last(), newest.userData, "the view follows the newest line");
+            Assert.IsTrue(newest.ClassListContains("console-error"));
+            Assert.IsFalse(newest.ClassListContains("console-info"), "recycled rows drop their old style");
+        }
+
+        [UnityTest]
+        public IEnumerator Output_LinesLoggedWhileClosed_AppearWhenOpened()
+        {
+            Debug.Log("logged while closed");
+            yield return null;
+            view.OpenConsole();
+            for (int f = 0; f < 3; f++) yield return null;
+            CollectionAssert.Contains(RenderedRows.Select(r => r.text).ToArray(), "logged while closed");
+        }
+
+        [Test]
+        public void Submit_EchoComesAfterLogsQueuedEarlierThisFrame()
+        {
+            Debug.Log("logged before submit");
+            view.Submit("echo result");
+            CollectionAssert.AreEqual(new[] { "logged before submit", "> echo result", "result" }, Lines.Skip(Lines.Length - 3).ToArray());
+        }
+
+        [Test]
+        public void Output_LoweringMaxLines_KeepsNewest()
+        {
+            for (int i = 0; i < 30; i++) view.Submit("echo line" + i);
+            view.MaxLines = 10;
+            Assert.AreEqual(10, view.LineCount);
+            Assert.AreEqual("line29", Lines.Last());
         }
 
         [UnityTest]

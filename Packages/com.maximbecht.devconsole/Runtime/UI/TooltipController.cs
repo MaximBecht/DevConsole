@@ -45,13 +45,21 @@ namespace MaximBecht.DevConsole
             tooltip.style.top = evt.localPosition.y + 10;
         }
 
-        public void AddTooltip(VisualElement hoverTarget, string tooltipText)
+        public void AddTooltip(VisualElement hoverTarget, string tooltipText) => AddTooltip(hoverTarget, () => tooltipText);
+
+        /// <summary>
+        /// Registers a tooltip whose text is read each time the pointer enters, so recycled elements
+        /// (list rows bound to different items) show the current text. Empty text shows nothing.
+        /// </summary>
+        public void AddTooltip(VisualElement hoverTarget, System.Func<string> tooltipText)
         {
-            if (hoverTarget == null || tooltip == null) return;
+            if (hoverTarget == null || tooltip == null || tooltipText == null) return;
 
             hoverTarget.RegisterCallback<PointerEnterEvent>(_ =>
             {
-                tooltip.text = tooltipText;
+                string text = tooltipText();
+                if (string.IsNullOrEmpty(text)) return;
+                tooltip.text = text;
                 tooltip.style.visibility = Visibility.Visible;
             });
             hoverTarget.RegisterCallback<PointerLeaveEvent>(_ => tooltip.style.visibility = Visibility.Hidden);

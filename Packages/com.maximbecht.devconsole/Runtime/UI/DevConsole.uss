@@ -38,18 +38,21 @@
 }
 
 .output {
+    flex: 1;
+    padding: 10px;
     background-color: rgba(0,0,0,0);
-    flex-direction: column;
 }
 
-.scrollView {
-    flex: 1;
-    flex-direction: column;
-    padding: 10px;
+/* Output rows are ListView items: no hover or selection highlight. */
+.output .unity-collection-view__item,
+.output .unity-collection-view__item:hover,
+.output .unity-collection-view__item:checked {
+    background-color: rgba(0,0,0,0);
 }
 
 .console-line {
     font-size: 16px;
+    white-space: normal;
     color: white;
     margin: 0px 12px;
     -unity-font-style: normal;

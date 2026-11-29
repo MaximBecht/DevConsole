@@ -34,16 +34,20 @@ namespace MaximBecht.DevConsole
         [Min(10)]
         [SerializeField] private int maxLines = 1000;
 
+        // Text layout cost grows with length; a huge message would stall every frame its row is
+        // rebuilt. The entry keeps the full message, only the displayed text is cut.
+        internal const int MaxDisplayChars = 10_000;
+
         private static DevConsoleView instance;
 
         private VisualElement rootVisualElement;
         private TextField inputField;
-        private ScrollView scrollView;
-        private VisualElement outputContent;
+        private ListView outputListView;
         private ListView suggestionListView;
         private TooltipController tooltipController;
 
         private readonly List<string> suggestionList = new List<string>();
+        private ConsoleBuffer<ConsoleEntry> entries;
 
         // Application.logMessageReceivedThreaded can fire on any thread; UI Toolkit may only be touched
         // from the main thread, so messages are queued here and drained in Update().
@@ -55,20 +59,39 @@ namespace MaximBecht.DevConsole
         private int lastToggleFrame = -10;
         private int historyIndex = -1;
         private string historyDraft = string.Empty;
+        private bool outputDirty;
+        private bool outputRefreshScheduled;
 
         /// <summary>The active console, if any.</summary>
         public static DevConsoleView Instance => instance;
 
         public bool IsOpen => isOpen;
-        public int LineCount => outputContent?.childCount ?? 0;
+        public int LineCount => Entries.Count;
         public KeyCode ToggleKey { get => toggleKey; set => toggleKey = value; }
-        public int MaxLines { get => maxLines; set => maxLines = Mathf.Max(10, value); }
+
+        public int MaxLines
+        {
+            get => maxLines;
+            set
+            {
+                maxLines = Mathf.Max(10, value);
+                if (entries != null && entries.Capacity != maxLines)
+                {
+                    entries.Capacity = maxLines;
+                    MarkOutputDirty();
+                }
+            }
+        }
 
         /// <summary>Raised when the console opens (true) or closes (false). Use it to pause game input.</summary>
         public event Action<bool> OpenStateChanged;
 
         internal TextField InputField => inputField;
         internal VisualElement RootElement => rootVisualElement;
+        internal ListView OutputListView => outputListView;
+
+        /// <summary>The output, oldest first; at most <see cref="MaxLines"/> entries.</summary>
+        internal ConsoleBuffer<ConsoleEntry> Entries => entries ??= new ConsoleBuffer<ConsoleEntry>(Mathf.Max(10, maxLines));
 
         private void Awake()
         {
@@ -95,6 +118,12 @@ namespace MaximBecht.DevConsole
             // The visual tree is built (and rebuilt when the UXML or PanelSettings change) by the
             // PanelRenderer, which hands the new root to this callback.
             panelRenderer.RegisterUIReloadCallback(OnUIReload);
+        }
+
+        // Applies an Inspector change of maxLines during Play Mode to the existing buffer.
+        private void OnValidate()
+        {
+            if (entries != null) MaxLines = maxLines;
         }
 
         private void OnDestroy()
@@ -130,9 +159,9 @@ namespace MaximBecht.DevConsole
             rootDisplayStyle = root.style.display;
 
             inputField = root.Q<TextField>(className: "textField");
-            scrollView = root.Q<ScrollView>(className: "scrollView");
-            outputContent = root.Q<VisualElement>(className: "output");
+            outputListView = root.Q<ListView>(className: "output");
             suggestionListView = root.Q<ListView>(className: "suggestionListView");
+            InitOutputListView();
             InitSuggestionListView();
 
             if (inputField != null)
@@ -156,9 +185,9 @@ namespace MaximBecht.DevConsole
             }
             rootVisualElement = null;
             inputField = null;
-            scrollView = null;
-            outputContent = null;
+            outputListView = null;
             suggestionListView = null;
+            outputRefreshScheduled = false;
         }
 
         private void Update()
@@ -185,6 +214,8 @@ namespace MaximBecht.DevConsole
             if (isOpen || !DevConsole.Enabled) return;
             if (rootVisualElement != null) rootVisualElement.style.display = rootDisplayStyle;
             isOpen = true;
+            // Lines that arrived while closed were only stored; show them now.
+            ScheduleOutputRefresh();
             inputField?.schedule.Execute(() => inputField.Focus());
             OpenStateChanged?.Invoke(true);
         }
@@ -205,21 +236,24 @@ namespace MaximBecht.DevConsole
 
             historyIndex = -1;
             DevConsole.AddToHistory(command);
-            AddConsoleLine("> " + command, type: LogType.Log, extraClass: "console-input");
+            // Logs queued earlier this frame belong before the echo, not between it and the result.
+            DrainPendingLogs();
+            AddEntry(new ConsoleEntry("> " + command, null, LogType.Log, isInput: true));
 
             var result = DevConsole.Execute(command);
             // Show logs the command itself produced before its result line.
             DrainPendingLogs();
             if (!string.IsNullOrEmpty(result.Message))
             {
-                AddConsoleLine(result.Message, type: result.Success ? LogType.Log : LogType.Error);
+                AddEntry(new ConsoleEntry(result.Message, null, result.Success ? LogType.Log : LogType.Error));
             }
             return result;
         }
 
         public void Clear()
         {
-            outputContent?.Clear();
+            Entries.Clear();
+            MarkOutputDirty();
         }
 
         #endregion
@@ -369,55 +403,99 @@ namespace MaximBecht.DevConsole
 
         #region Output
 
-        private void AddConsoleLine(string message, string metadata = "", LogType type = LogType.Log, string extraClass = null)
+        private void AddEntry(ConsoleEntry entry)
         {
-            if (outputContent == null) return;
-
-            var label = new Label(message);
-            label.AddToClassList("console-line");
-            if (extraClass != null) label.AddToClassList(extraClass);
-
-            switch (type)
-            {
-                case LogType.Error:
-                case LogType.Exception:
-                case LogType.Assert:
-                    label.AddToClassList("console-error");
-                    break;
-                case LogType.Warning:
-                    label.AddToClassList("console-warning");
-                    break;
-                default:
-                    label.AddToClassList("console-info");
-                    break;
-            }
-
-            while (outputContent.childCount >= maxLines)
-            {
-                outputContent.RemoveAt(0);
-            }
-            outputContent.Add(label);
-
-            if (!string.IsNullOrEmpty(metadata) && tooltipController != null)
-            {
-                tooltipController.AddTooltip(label, metadata);
-            }
-
-            // Scroll once the label has been laid out.
-            label.schedule.Execute(() => scrollView?.ScrollTo(label));
+            Entries.Add(entry);
+            MarkOutputDirty();
         }
 
-        private void HandleLog(string logString, string stackTrace, LogType type)
+        // The list view is refreshed and scrolled at most once per panel update, however many lines
+        // arrived, and not at all while the console is closed.
+        private void MarkOutputDirty()
+        {
+            outputDirty = true;
+            if (isOpen) ScheduleOutputRefresh();
+        }
+
+        private void ScheduleOutputRefresh()
+        {
+            if (!outputDirty || outputRefreshScheduled || outputListView == null) return;
+            outputRefreshScheduled = true;
+            outputListView.schedule.Execute(RefreshOutput);
+        }
+
+        private void RefreshOutput()
+        {
+            outputRefreshScheduled = false;
+            if (!outputDirty || outputListView == null) return;
+            outputDirty = false;
+
+            outputListView.RefreshItems();
+            if (entries.Count > 0) outputListView.ScrollToItem(entries.Count - 1);
+        }
+
+        // Application.logMessageReceivedThreaded handler; any thread. Internal so tests can feed it directly.
+        internal void HandleLog(string logString, string stackTrace, LogType type)
         {
             pendingLogs.Enqueue((logString, stackTrace, type));
         }
 
         internal void DrainPendingLogs()
         {
+            bool any = false;
             while (pendingLogs.TryDequeue(out var log))
             {
-                AddConsoleLine(log.message, log.stackTrace, log.type);
+                Entries.Add(new ConsoleEntry(log.message, log.stackTrace, log.type));
+                any = true;
             }
+            if (any) MarkOutputDirty();
+        }
+
+        private void InitOutputListView()
+        {
+            if (outputListView == null) return;
+
+            outputListView.itemsSource = Entries;
+            outputListView.virtualizationMethod = CollectionVirtualizationMethod.DynamicHeight;
+            outputListView.selectionType = SelectionType.None;
+            outputListView.focusable = false;
+            outputListView.makeNoneElement = () => null;
+            outputListView.makeItem = MakeOutputRow;
+            outputListView.bindItem = BindOutputRow;
+
+            var scroller = outputListView.Q<ScrollView>();
+            if (scroller != null)
+            {
+                scroller.scrollDecelerationRate = 0.135f;
+                scroller.elasticity = 0.1f;
+            }
+
+            outputListView.Rebuild();
+            outputDirty = true;
+            if (isOpen) ScheduleOutputRefresh();
+        }
+
+        private VisualElement MakeOutputRow()
+        {
+            var label = new Label();
+            label.AddToClassList("console-line");
+            // Rows are recycled, so the tooltip reads whatever entry the row shows when hovered.
+            tooltipController?.AddTooltip(label, () => (label.userData as ConsoleEntry)?.StackTrace);
+            return label;
+        }
+
+        private void BindOutputRow(VisualElement element, int index)
+        {
+            var label = (Label)element;
+            var entry = entries[index];
+            label.userData = entry;
+            label.text = entry.Message.Length <= MaxDisplayChars
+                ? entry.Message
+                : entry.Message.Substring(0, MaxDisplayChars) + $" … [{entry.Message.Length - MaxDisplayChars:N0} more characters]";
+            label.EnableInClassList("console-input", entry.IsInput);
+            label.EnableInClassList("console-error", entry.IsError);
+            label.EnableInClassList("console-warning", entry.IsWarning);
+            label.EnableInClassList("console-info", !entry.IsError && !entry.IsWarning);
         }
 
         private void InitSuggestionListView()
