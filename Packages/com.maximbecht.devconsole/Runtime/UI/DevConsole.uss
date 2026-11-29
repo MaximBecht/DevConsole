@@ -37,10 +37,39 @@
     display: none;
 }
 
+.output-area {
+    flex: 1;
+    position: relative;
+}
+
 .output {
     flex: 1;
     padding: 10px;
     background-color: rgba(0,0,0,0);
+}
+
+/* "↓ N new": shown while the output is scrolled up and new lines arrive. */
+.new-lines-pill {
+    display: none;
+    position: absolute;
+    left: 50%;
+    translate: -50% 0;
+    bottom: 12px;
+    margin: 0;
+    padding: 3px 12px;
+    border-width: 0;
+    border-radius: 12px;
+    background-color: rgb(60, 90, 140);
+    color: white;
+    font-size: 14px;
+}
+
+.new-lines-pill:hover {
+    background-color: rgb(80, 115, 175);
+}
+
+.new-lines-pill--visible {
+    display: flex;
 }
 
 /* Output rows are ListView items: no hover or selection highlight. */
